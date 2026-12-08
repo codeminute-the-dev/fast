@@ -32,6 +32,9 @@ jobs:
             libgtk-4-dev libadwaita-1-dev mingw-w64 libglib2.0-bin zip zstd
           rustup target add x86_64-pc-windows-gnu
 
+      - name: Download the Rust crates (pinned by Cargo.lock)
+        run: cargo fetch --locked
+
       - name: Fetch GTK 4 and libadwaita for Windows (MSYS2, checksums verified)
         run: python3 -I packaging/windows/fetch-gtk.py
 
