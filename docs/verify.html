@@ -86,33 +86,33 @@
       including codeminute, can make a valid one for a file GitHub didn't build. You can see them on the
       repository's <a href="https://github.com/codeminute-the-dev/fast/attestations">attestations page</a>, or check
       a file you downloaded with the <a href="https://cli.github.com">GitHub CLI</a> (version 2.49 or newer):</p>
-<pre><code>gh attestation verify fasT-0.1.0-windows-x64.zip --repo codeminute-the-dev/fast</code></pre>
+<pre><code>gh attestation verify fasT-0.1.1-windows-x64.zip --repo codeminute-the-dev/fast</code></pre>
     <p>If the file is genuine, it reports that verification succeeded and shows the workflow that built it. If the
       file was changed in any way, it fails.</p>
-    <p>Each attestation also links to the exact run that built the file, with its full log. Version 0.1.0 was
-      built by <a href="https://github.com/codeminute-the-dev/fast/actions/runs/48139549702">this run</a>, which
-      checked out the <code>v0.1.0</code> tag (commit <code>3411551</code>) and built both files from it.</p>
+    <p>Each attestation also links to the exact run that built the file, with its full log. Version 0.1.1 was
+      built by <a href="https://github.com/codeminute-the-dev/fast/actions/runs/48173783758">this run</a>, which
+      checked out the <code>v0.1.1</code> tag (commit <code>837b3a9</code>) and built both files from it.</p>
 
     <h2 id="checksum">3. Check the file you downloaded</h2>
     <p>A checksum is a fingerprint of a file: change one byte and it's completely different. These are the
-      SHA-256 checksums of version 0.1.0, also in
-      <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/SHA256SUMS.txt">SHA256SUMS.txt</a>:</p>
+      SHA-256 checksums of version 0.1.1, also in
+      <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.1/SHA256SUMS.txt">SHA256SUMS.txt</a>:</p>
     <table>
       <tr><th>File</th><th>SHA-256</th></tr>
-      <tr><td>fasT-0.1.0-windows-x64.zip</td><td class="hash">489b647dfb577ad835bfda989836dbcf8df6025a46e935a2ab6d5132a0f97e5b</td></tr>
-      <tr><td>fasT-0.1.0-linux-x86_64.tar.gz</td><td class="hash">ab803c9ab1bbb785c461a0a2b6a8122b24adc15ef9c4890c6ded73989400c88e</td></tr>
+      <tr><td>fasT-0.1.1-windows-x64.zip</td><td class="hash">3bae43736fcfe725abb52a2ee96aee8e564cafadcad1338d88e23b04efb92505</td></tr>
+      <tr><td>fasT-0.1.1-linux-x86_64.tar.gz</td><td class="hash">a3075d8f4481e82a56e4566159897b6122d6a0e16b71535c94ca67d627f42cb3</td></tr>
     </table>
     <h3>On Windows</h3>
     <p>Open PowerShell in the folder with the download (in Explorer: File, then Open Windows PowerShell, or
       Shift + right-click in the folder) and run:</p>
-<pre><code>Get-FileHash .\fasT-0.1.0-windows-x64.zip</code></pre>
+<pre><code>Get-FileHash .\fasT-0.1.1-windows-x64.zip</code></pre>
     <p>The <b>Hash</b> it prints must match the one above. PowerShell shows it in capital letters; that's fine.
       In Command Prompt, this does the same:</p>
-<pre><code>certutil -hashfile fasT-0.1.0-windows-x64.zip SHA256</code></pre>
+<pre><code>certutil -hashfile fasT-0.1.1-windows-x64.zip SHA256</code></pre>
     <h3>On Linux</h3>
     <p>With the download and <code>SHA256SUMS.txt</code> in the same folder:</p>
 <pre><code>sha256sum -c SHA256SUMS.txt --ignore-missing</code></pre>
-    <p>It should print <code>fasT-0.1.0-linux-x86_64.tar.gz: OK</code>.</p>
+    <p>It should print <code>fasT-0.1.1-linux-x86_64.tar.gz: OK</code>.</p>
 
     <h2 id="windows">Why Windows says "unknown publisher"</h2>
     <p>Windows SmartScreen warns about any program that isn't signed with a paid code-signing certificate, or that

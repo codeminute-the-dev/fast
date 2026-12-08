@@ -43,14 +43,14 @@
         <p class="sub">fasT is a free BitTorrent client for Windows and Linux, written from scratch in Rust. It gets more
           out of your connection and checks every piece it receives.</p>
         <div class="buttons">
-          <a class="btn" id="dl-win" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-windows-x64.zip">
+          <a class="btn" id="dl-win" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.1/fasT-0.1.1-windows-x64.zip">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM4 19h16v2H4z"/></svg>
             Download for Windows <small>31 MB</small></a>
-          <a class="btn" id="dl-linux" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-linux-x86_64.tar.gz">
+          <a class="btn" id="dl-linux" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.1/fasT-0.1.1-linux-x86_64.tar.gz">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM4 19h16v2H4z"/></svg>
             Download for Linux <small>4 MB</small></a>
         </div>
-        <p class="fine">Free and open source, with no ads and no account. Version 0.1.0,
+        <p class="fine">Free and open source, with no ads and no account. Version 0.1.1,
           <a href="verify.html">built and signed by GitHub</a>.</p>
       </div>
       <figure class="swarm" aria-label="Illustration: a file's pieces arriving from many peers, some of them other fasT users">
@@ -142,6 +142,7 @@
             <tr><td>Magnets, trackers, DHT, peer exchange</td><td class="c y">✓</td><td class="c y">✓</td></tr>
             <tr><td>uTP and encrypted connections</td><td class="c y">✓</td><td class="c y">✓</td></tr>
             <tr><td>Compressed transfers<small>up to 5× faster through a slow upload</small></td><td class="c n">No</td><td class="c y">✓</td></tr>
+            <tr><td>Lanes<small>several connections to one fasT user, so packet loss can't hold a transfer back</small></td><td class="c n">No</td><td class="c y">✓</td></tr>
             <tr><td>A hash on every block<small>bad data caught instantly</small></td><td class="c n">No</td><td class="c y">✓</td></tr>
             <tr><td>Chat that asks first<small>see who's asking before you say yes</small></td><td class="c n">No</td><td class="c y">✓</td></tr>
           </tbody>
@@ -221,17 +222,17 @@
   <section class="get" id="download">
     <div class="wrap">
       <h2>Download fasT</h2>
-      <p class="lede">Version 0.1.0, made by codeminute. Free software under the GNU GPL, version 3 or later.</p>
+      <p class="lede">Version 0.1.1, made by codeminute. Free software under the GNU GPL, version 3 or later.</p>
       <div class="cards">
         <div class="card">
           <h3>Windows</h3>
           <p>64-bit, Windows 10 or 11. Unzip it anywhere and double-click <code>fasT.exe</code>. No installer, no admin rights.</p>
-          <div class="buttons"><a class="btn main" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-windows-x64.zip">fasT-0.1.0-windows-x64.zip <small>31 MB</small></a></div>
+          <div class="buttons"><a class="btn main" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.1/fasT-0.1.1-windows-x64.zip">fasT-0.1.1-windows-x64.zip <small>31 MB</small></a></div>
         </div>
         <div class="card">
           <h3>Linux</h3>
           <p>64-bit, with GTK 4.14+ and libadwaita 1.5+ (Ubuntu 24.04, Debian 13, Fedora 40 or newer). Run <code>./install.sh</code>, no root needed.</p>
-          <div class="buttons"><a class="btn main" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-linux-x86_64.tar.gz">fasT-0.1.0-linux-x86_64.tar.gz <small>4 MB</small></a></div>
+          <div class="buttons"><a class="btn main" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.1/fasT-0.1.1-linux-x86_64.tar.gz">fasT-0.1.1-linux-x86_64.tar.gz <small>4 MB</small></a></div>
         </div>
       </div>
       <p class="more"><a href="verify.html">Check your download</a><a href="guide.html#build">Build it yourself</a><a href="https://github.com/codeminute-the-dev/fast/releases">All releases</a></p>

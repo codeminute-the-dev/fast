@@ -19,7 +19,7 @@ is built by GitHub Actions from this repository's source, and comes with a
 signed record of the commit and workflow that built it. To check one:
 
 ```
-gh attestation verify fasT-0.1.0-windows-x64.zip --repo codeminute-the-dev/fast
+gh attestation verify fasT-0.1.1-windows-x64.zip --repo codeminute-the-dev/fast
 ```
 
 More ways to check, including SHA-256 sums: https://fast.codeminute.dev/verify.html
