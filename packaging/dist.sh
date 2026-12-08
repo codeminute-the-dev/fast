@@ -51,8 +51,4 @@ rm -f "$OUT/fasT-$VER-linux-x86_64.tar.gz" "$OUT/fasT-$VER-windows-x64.zip"
 tar -C "$STAGE" -czf "$OUT/fasT-$VER-linux-x86_64.tar.gz" "fasT-$VER-linux-x86_64"
 (cd "$STAGE" && zip -qr9 "$OUT/fasT-$VER-windows-x64.zip" "fasT-$VER-windows-x64")
 (cd "$OUT" && sha256sum "fasT-$VER-linux-x86_64.tar.gz" "fasT-$VER-windows-x64.zip" > SHA256SUMS.txt)
-# The website travels with the downloads.
-rm -rf "$OUT/docs"
-cp -r docs "$OUT/docs"
-rm -f "$OUT/docs/CNAME" "$OUT/docs/.nojekyll"
 ls -la "$OUT"

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Guide · fasT</title>
+<title>Guide · fasT, the smart, fast and secure BitTorrent client</title>
 <meta name="description" content="How to install and use fasT, the BitTorrent client with its own protocol: the window, speed presets, chat, the command line, settings and how the fasT protocol works.">
 <meta name="author" content="codeminute">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -15,11 +15,11 @@
   <div class="wrap">
     <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
     <nav class="links">
-      <a href="./#features" class="hide-s">Features</a>
-      <a href="./#fast-protocol" class="hide-s">fasT protocol</a>
+      <a href="./#why" class="hide-s">Features</a>
       <a href="guide.html" class="here">Guide</a>
-      <a href="./#download">Download</a>
-      <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
+      <a href="verify.html">Is it legit?</a>
+      <a href="https://github.com/codeminute-the-dev/fast" class="hide-s">GitHub</a>
+      <a href="./#download" class="cta">Download</a>
     </nav>
   </div>
 </header>
@@ -45,8 +45,8 @@
 
   <article class="doc">
     <h1>Guide</h1>
-    <p>Everything fasT does and how to use it. fasT is made by codeminute and is free software under the
-      GNU GPL, version 3 or later.</p>
+    <p class="intro">Everything fasT does and how to use it. fasT is made by codeminute and is free software under
+      the GNU GPL, version 3 or later. Wondering whether it's safe? See <a href="verify.html">Is fasT legit?</a></p>
 
     <h2 id="install">Install</h2>
     <h3>Windows</h3>
@@ -59,7 +59,8 @@
         (<code>fast-cli get</code>, <code>fast-cli tui</code> and so on).</li>
       <li>fasT isn't signed yet, so Windows may say it's from an unknown publisher: click "More info",
         then "Run anyway". The first time it runs, Windows Firewall may ask whether fasT can use the
-        network. Allow it, or other people can't connect to you.</li>
+        network. Allow it, or other people can't connect to you. To confirm your copy is genuine, see
+        <a href="verify.html">Is fasT legit?</a></li>
     </ul>
     <h3>Linux</h3>
     <ul>
@@ -271,7 +272,9 @@ fast portmap-test [PORT]       check that your router opens a port (NAT-PMP / UP
       <li>fasT's data folder and its local control channel are yours alone: only your own programs can
         hand fasT links.</li>
     </ul>
-    <p>Found a problem? <a href="https://github.com/codeminute-the-dev/fast/issues">Open an issue on GitHub</a>.</p>
+    <p>Found a security problem? Please <a href="https://github.com/codeminute-the-dev/fast/security/advisories/new">report
+      it privately</a> rather than in a public issue. To check that your copy of fasT is genuine, see
+      <a href="verify.html">Is fasT legit?</a></p>
 
     <h2 id="faq">Questions</h2>
     <h3>Does fasT work with other BitTorrent clients?</h3>
@@ -296,7 +299,8 @@ fast portmap-test [PORT]       check that your router opens a port (NAT-PMP / UP
     <h3>Does fasT phone home?</h3>
     <p>No. Besides BitTorrent itself (trackers, the DHT and peers), fasT only contacts DB-IP about once a
       month for the country database (unless you turn that off), speed.cloudflare.com when you press
-      Measure, and your router to open a port.</p>
+      Measure, and your router to open a port. The <a href="verify.html#network">full list</a> is on the
+      verification page.</p>
 
     <h2 id="build">Building from source</h2>
     <p>fasT is written in Rust. On Linux you need Rust, and the GTK 4 and libadwaita development files
@@ -313,10 +317,11 @@ cargo build --release
 
 <footer>
   <div class="wrap">
-    <span>fasT is made by <b>codeminute</b>.</span>
-    <span>Free software under the GPL-3.0.</span>
+    <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
+    <span>Smart, fast and secure BitTorrent. Made by <b>codeminute</b>.</span>
     <span class="right">
       <a href="./">Home</a>
+      <a href="verify.html">Is it legit?</a>
       <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
       <a href="https://github.com/codeminute-the-dev/fast/issues">Report a problem</a>
     </span>

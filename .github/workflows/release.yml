@@ -1,16 +1,23 @@
 # Builds the Linux and Windows downloads on GitHub's own machines, straight
 # from this repository, signs a provenance record for each file (who built
 # it, from which commit, with which workflow), and attaches them to the
-# release. Anyone can check a download with:
+# release. Pushing a tag like v0.2.0 builds it and attaches the files to that
+# release (a draft is made if there is none yet, to look over and publish).
+# Anyone can check a download with:
 #   gh attestation verify FILE --repo codeminute-the-dev/fast
 name: Release builds
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
         description: Release tag to build and attach the downloads to (e.g. v0.1.0)
         required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -23,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ env.TAG }}
 
       - name: Install build tools
         run: |
@@ -55,5 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ inputs.tag }}" out/fasT-*.tar.gz out/fasT-*.zip out/SHA256SUMS.txt --clobber
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --draft --verify-tag --title "fasT ${TAG#v}" --notes "Built by GitHub Actions with signed build provenance."
+          gh release upload "$TAG" out/fasT-*.tar.gz out/fasT-*.zip out/SHA256SUMS.txt --clobber
           cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"

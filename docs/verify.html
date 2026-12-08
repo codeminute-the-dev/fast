@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is fasT legit? How to check your download · fasT</title>
+<meta name="description" content="How to confirm fasT is genuine and safe: public source code, downloads built and signed by GitHub, SHA-256 checksums, what fasT connects to and what it puts on your computer.">
+<meta name="author" content="codeminute">
+<meta name="theme-color" content="#0b0d12">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="fasT">
+<meta property="og:title" content="Is fasT legit? Check it yourself">
+<meta property="og:description" content="Public source, downloads built and signed by GitHub, checksums, and exactly what fasT connects to.">
+<meta property="og:url" content="https://fast.codeminute.dev/verify.html">
+<meta property="og:image" content="https://fast.codeminute.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://fast.codeminute.dev/verify.html">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
+    <nav class="links">
+      <a href="./#why" class="hide-s">Features</a>
+      <a href="guide.html">Guide</a>
+      <a href="verify.html" class="here">Is it legit?</a>
+      <a href="https://github.com/codeminute-the-dev/fast" class="hide-s">GitHub</a>
+      <a href="./#download" class="cta">Download</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap guide">
+  <aside class="toc">
+    <b>Is it legit?</b>
+    <a href="#short">The short answer</a>
+    <a href="#source">The source is public</a>
+    <a href="#built">Built by GitHub</a>
+    <a href="#checksum">Check your file</a>
+    <a href="#windows">Windows warnings</a>
+    <a href="#network">What fasT connects to</a>
+    <a href="#computer">What it puts on your computer</a>
+    <a href="#inside">What's in the download</a>
+    <a href="#scanners">Virus scanners</a>
+    <a href="#report">Report a problem</a>
+  </aside>
+
+  <article class="doc">
+    <h1>Is fasT legit?</h1>
+    <p class="intro">Yes, and you don't have to take anyone's word for it. Everything on this page can be checked by
+      anyone, in a few minutes, without trusting codeminute.</p>
+
+    <h2 id="short">The short answer</h2>
+    <ul class="checks">
+      <li><b>Open source.</b> Every line of fasT is public on
+        <a href="https://github.com/codeminute-the-dev/fast">GitHub</a> under the GNU GPL, version 3 or later.</li>
+      <li><b>Built in public.</b> The downloads are built by GitHub Actions from that source, not on anyone's
+        computer, and GitHub signs a record of exactly which code made each file.</li>
+      <li><b>Checkable.</b> Every file has a published SHA-256 checksum.</li>
+      <li><b>No ads, no accounts, no telemetry.</b> The <a href="#network">full list</a> of what fasT talks to is
+        below, and it's short.</li>
+      <li><b>No installer.</b> On Windows it runs from the folder you unzip, without admin rights. On Linux it
+        installs into your home folder, without root.</li>
+    </ul>
+
+    <h2 id="source">1. The source is public</h2>
+    <p>fasT is about 17,000 lines of Rust, all at
+      <a href="https://github.com/codeminute-the-dev/fast">github.com/codeminute-the-dev/fast</a>. The BitTorrent
+      protocol, uTP, the DHT, encryption and the fasT protocol are written in that repository, not pulled in as a
+      closed library. The libraries it does use are well-known open source projects: GTK 4 and libadwaita for the
+      window, tokio for networking, zstd for compression, rustls for the few HTTPS requests it makes, and
+      ratatui for the terminal version. They're all listed in
+      <a href="https://github.com/codeminute-the-dev/fast/blob/main/Cargo.toml">Cargo.toml</a>.</p>
+
+    <h2 id="built">2. The downloads are built by GitHub</h2>
+    <p>Each release is built by a public workflow,
+      <a href="https://github.com/codeminute-the-dev/fast/blob/main/.github/workflows/release.yml">release.yml</a>,
+      on GitHub's own servers. It checks out the release's source, runs the tests, builds both downloads and
+      attaches them to the release. Every run, with its full log, is on the
+      <a href="https://github.com/codeminute-the-dev/fast/actions/workflows/release.yml">Actions page</a>.</p>
+    <p>At the end, GitHub signs a <b>build provenance attestation</b> for each file: a statement that this exact
+      file (identified by its SHA-256) was built by that workflow, from that commit, of this repository. Nobody,
+      including codeminute, can make a valid one for a file GitHub didn't build. You can see them on the
+      repository's <a href="https://github.com/codeminute-the-dev/fast/attestations">attestations page</a>, or check
+      a file you downloaded with the <a href="https://cli.github.com">GitHub CLI</a>:</p>
+<pre><code>gh attestation verify fasT-0.1.0-windows-x64.zip --repo codeminute-the-dev/fast</code></pre>
+    <p>If the file is genuine, it reports that verification succeeded and shows the workflow that built it. If the
+      file was changed in any way, it fails.</p>
+    <p>Each attestation also links to the exact run that built the file, with its full log. Version 0.1.0 was
+      built by <a href="https://github.com/codeminute-the-dev/fast/actions/runs/48139549702">this run</a>, which
+      checked out the <code>v0.1.0</code> tag (commit <code>3411551</code>) and built both files from it.</p>
+
+    <h2 id="checksum">3. Check the file you downloaded</h2>
+    <p>A checksum is a fingerprint of a file: change one byte and it's completely different. These are the
+      SHA-256 checksums of version 0.1.0, also in
+      <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/SHA256SUMS.txt">SHA256SUMS.txt</a>:</p>
+    <table>
+      <tr><th>File</th><th>SHA-256</th></tr>
+      <tr><td>fasT-0.1.0-windows-x64.zip</td><td class="hash">489b647dfb577ad835bfda989836dbcf8df6025a46e935a2ab6d5132a0f97e5b</td></tr>
+      <tr><td>fasT-0.1.0-linux-x86_64.tar.gz</td><td class="hash">ab803c9ab1bbb785c461a0a2b6a8122b24adc15ef9c4890c6ded73989400c88e</td></tr>
+    </table>
+    <h3>On Windows</h3>
+    <p>Open PowerShell in the folder with the download (in Explorer: File, then Open Windows PowerShell, or
+      Shift + right-click in the folder) and run:</p>
+<pre><code>Get-FileHash .\fasT-0.1.0-windows-x64.zip</code></pre>
+    <p>The <b>Hash</b> it prints must match the one above. PowerShell shows it in capital letters; that's fine.
+      In Command Prompt, this does the same:</p>
+<pre><code>certutil -hashfile fasT-0.1.0-windows-x64.zip SHA256</code></pre>
+    <h3>On Linux</h3>
+    <p>With the download and <code>SHA256SUMS.txt</code> in the same folder:</p>
+<pre><code>sha256sum -c SHA256SUMS.txt --ignore-missing</code></pre>
+    <p>It should print <code>fasT-0.1.0-linux-x86_64.tar.gz: OK</code>.</p>
+
+    <h2 id="windows">Why Windows says "unknown publisher"</h2>
+    <p>Windows SmartScreen warns about any program that isn't signed with a paid code-signing certificate, or that
+      not many people have downloaded yet. fasT is new and not signed yet, so you'll see "Windows protected your
+      PC". Click <b>More info</b>, then <b>Run anyway</b>.</p>
+    <p>A signature would tell you who published a program, but not what it does. The checks above tell you both:
+      the attestation proves the file came from this public source, and the source shows what it does.</p>
+    <p>The first time fasT runs, Windows Firewall may ask whether it can use the network. Allow it: like every
+      BitTorrent client, fasT needs other people to be able to connect to it.</p>
+
+    <h2 id="network">What fasT connects to</h2>
+    <p>Here's everything. There are no update checks, ads, analytics or crash reports.</p>
+    <table>
+      <tr><th>What</th><th>When and why</th></tr>
+      <tr><td>Peers and trackers</td><td>For the torrents you add. That's BitTorrent: the people sharing the
+        same files, and the trackers named in the torrent.</td></tr>
+      <tr><td>The DHT</td><td>Other BitTorrent clients, to find peers without a tracker. fasT starts from the
+        well-known nodes run by BitTorrent, uTorrent, Transmission and libtorrent. Private torrents never use it.</td></tr>
+      <tr><td>download.db-ip.com</td><td>About once a month, for the free country and network database behind the
+        Peers tab. Turn off <b>Show their country and network</b> in Preferences and it's never contacted.</td></tr>
+      <tr><td>speed.cloudflare.com</td><td>Only when you press <b>Measure</b> or run <code>fast speedtest</code>.</td></tr>
+      <tr><td>Your router</td><td>To open a port (UPnP or NAT-PMP), so others can reach you. Turn off <b>Open the port on the router</b> in Preferences to stop it.</td></tr>
+    </table>
+    <p>Peer addresses are looked up in that database on your computer; they're never sent anywhere. Like every
+      BitTorrent client, fasT doesn't hide your IP address from the people you share with.</p>
+
+    <h2 id="computer">What it puts on your computer</h2>
+    <h3>Windows</h3>
+    <ul>
+      <li>The folder you unzipped. Nothing is installed, and no admin rights are needed.</li>
+      <li>Settings in <code>%APPDATA%\fast</code>, saved torrents and resume data in <code>%LOCALAPPDATA%\fast</code>.</li>
+      <li>One entry in the list of programs Windows starts when you sign in (your user's Run key), only if
+        you turn on <b>Start with Windows</b>. Turning it off removes it.</li>
+      <li>To remove fasT, delete its folder (and those two settings folders if you like).</li>
+    </ul>
+    <h3>Linux</h3>
+    <ul>
+      <li><code>./install.sh</code> copies fasT into <code>~/.local</code> (the program, an app menu entry and an
+        icon) and asks before making fasT open magnet links. No root needed.</li>
+      <li>Settings in <code>~/.config/fast</code>, saved torrents in <code>~/.local/share/fast</code>.</li>
+      <li><code>./install.sh --remove</code> takes it all out again and keeps your settings.</li>
+    </ul>
+
+    <h2 id="inside">What's in the download</h2>
+    <ul>
+      <li><code>fasT.exe</code> and <code>fast-cli.exe</code> (Windows) or <code>fast</code> (Linux): the program,
+        built from this repository.</li>
+      <li>On Windows, the GTK 4 and libadwaita libraries the window is made with (the <code>.dll</code> files and the
+        <code>share</code> folder). They come from <a href="https://www.msys2.org">MSYS2</a>, the standard way to
+        run GTK on Windows, and <code>packaging/windows/fetch-gtk.py</code> checks each package's checksum before
+        using it.</li>
+      <li>A <code>licenses</code> folder naming every component and its license, and fasT's own license.</li>
+    </ul>
+
+    <h2 id="scanners">Virus scanners</h2>
+    <p>You can upload any file to a scanner such as VirusTotal. Brand-new programs without a code-signing
+      certificate sometimes trip one or two engines that flag anything they haven't seen before. If that happens,
+      the attestation and checksum above are the stronger proof: they tie your file to the public source.</p>
+
+    <h2 id="report">Report a problem</h2>
+    <p>Found a security problem? Please report it privately on GitHub:
+      <a href="https://github.com/codeminute-the-dev/fast/security/advisories/new">report a vulnerability</a>.
+      For anything else, <a href="https://github.com/codeminute-the-dev/fast/issues">open an issue</a>. The
+      <a href="https://github.com/codeminute-the-dev/fast/blob/main/SECURITY.md">security policy</a> has the details,
+      and the guide lists <a href="guide.html#security">what fasT guards against</a>.</p>
+    <div class="note ok"><p>Prefer to trust nobody? <a href="guide.html#build">Build fasT from source</a>: it takes
+      one <code>cargo build</code> on Linux.</p></div>
+  </article>
+</div>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
+    <span>Smart, fast and secure BitTorrent. Made by <b>codeminute</b>.</span>
+    <span class="right">
+      <a href="./">Home</a>
+      <a href="guide.html">Guide</a>
+      <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
+      <a href="https://github.com/codeminute-the-dev/fast/issues">Report a problem</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>

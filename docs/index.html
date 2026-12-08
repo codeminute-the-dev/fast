@@ -3,15 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fasT: a BitTorrent client, written from scratch</title>
-<meta name="description" content="fasT is a free BitTorrent client for Windows and Linux with its protocol written from scratch in Rust. Compressed, hash-checked transfers and chat between fasT users, and plain BitTorrent with everyone else.">
+<title>fasT: the smart, fast and secure BitTorrent client</title>
+<meta name="description" content="fasT is a free, open source BitTorrent client for Windows and Linux, written from scratch. Smart speed control, compressed transfers between fasT users, every block hash-checked, no ads and no tracking.">
 <meta name="author" content="codeminute">
+<meta name="theme-color" content="#0b0d12">
 <meta property="og:type" content="website">
-<meta property="og:title" content="fasT: a BitTorrent client, written from scratch">
-<meta property="og:description" content="Free BitTorrent client for Windows and Linux. Compressed, hash-checked transfers and chat between fasT users. Made by codeminute.">
+<meta property="og:site_name" content="fasT">
+<meta property="og:title" content="fasT: smart, fast and secure BitTorrent">
+<meta property="og:description" content="A free BitTorrent client for Windows and Linux, written from scratch. Compressed, hash-checked transfers, chat that asks first, no ads, no tracking. Made by codeminute.">
 <meta property="og:url" content="https://fast.codeminute.dev/">
-<meta property="og:image" content="https://fast.codeminute.dev/shot.png">
+<meta property="og:image" content="https://fast.codeminute.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://fast.codeminute.dev/">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -21,11 +26,11 @@
   <div class="wrap">
     <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
     <nav class="links">
-      <a href="#features" class="hide-s">Features</a>
-      <a href="#fast-protocol" class="hide-s">fasT protocol</a>
+      <a href="#why" class="hide-s">Features</a>
       <a href="guide.html">Guide</a>
-      <a href="#download">Download</a>
-      <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
+      <a href="verify.html">Is it legit?</a>
+      <a href="https://github.com/codeminute-the-dev/fast" class="hide-s">GitHub</a>
+      <a href="#download" class="cta">Download</a>
     </nav>
   </div>
 </header>
@@ -33,12 +38,11 @@
 <main>
   <section class="hero">
     <div class="wrap">
-      <img class="logo" src="icon.svg" alt="fasT icon">
-      <h1>fasT</h1>
-      <p class="tag">A BitTorrent client, written from scratch.</p>
-      <p class="sub">A clean window, a terminal version and a command line, all in one small program.
-        When two fasT users meet, their transfers get compressed and hash-checked, and they can chat.
-        Everyone else gets plain, standard BitTorrent.</p>
+      <a class="pill" href="https://github.com/codeminute-the-dev/fast/releases/tag/v0.1.0"><b>New</b> fasT 0.1.0 for Windows and Linux</a>
+      <img class="logo" src="icon.svg" alt="fasT">
+      <h1><span class="smart">Smart.</span> <span class="fast">Fast.</span> <span class="secure">Secure.</span></h1>
+      <p class="sub"><b>fasT</b> is a free BitTorrent client for Windows and Linux, written from scratch.
+        It gets more out of your connection, checks everything it receives, and never shows you an ad.</p>
       <div class="buttons" id="get">
         <a class="btn" id="dl-win" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-windows-x64.zip">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM4 19h16v2H4z"/></svg>
@@ -47,151 +51,222 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6zM4 19h16v2H4z"/></svg>
           Download for Linux <small>4 MB</small></a>
       </div>
-      <p class="meta">Version 0.1.0 · Free and open source (GPL-3.0) · <a href="https://github.com/codeminute-the-dev/fast">Source on GitHub</a></p>
+      <ul class="trust">
+        <li>Free and open source</li>
+        <li>No ads, no accounts, no tracking</li>
+        <li><a href="verify.html">Built and signed by GitHub</a></li>
+        <li>Works with every BitTorrent client</li>
+      </ul>
     </div>
     <div class="shot">
       <img src="shot.png" width="1180" height="760" alt="The fasT window: one torrent downloading from another fasT user, one seeding, and the Peers tab showing the fasT protocol flag.">
       <p>Downloading from another fasT user: <b>F</b> in the Flags column means the fasT protocol is on, <b>E</b> means encrypted.</p>
     </div>
+    <div class="wrap">
+      <div class="stats">
+        <div><b class="fast">5×</b><span>faster through a capped upload, between fasT users</span></div>
+        <div><b class="smart">8.6×</b><span>smaller on the wire when the files are text</span></div>
+        <div><b class="fast">0.2%</b><span>of one CPU core to seed 150 torrents</span></div>
+        <div><b class="secure">0</b><span>ads, accounts or telemetry. Ever.</span></div>
+      </div>
+    </div>
   </section>
 
-  <section class="block" id="features">
+  <section class="block" id="why">
     <div class="wrap">
-      <h2>Everything you need, nothing you don't</h2>
-      <p class="lead">No ads, no bundled offers, no accounts. fasT downloads, seeds and gets out of the way.</p>
-      <div class="grid">
-        <div class="card">
-          <h3>Works with everyone</h3>
-          <p>Standard BitTorrent: .torrent files and magnet links, trackers, DHT, peer exchange, web seeds,
-            encryption and uTP. Tested against qBittorrent, Transmission, Deluge and rTorrent.</p>
+      <div class="center">
+        <span class="eyebrow">Why fasT</span>
+        <h2>Three promises, kept in the code</h2>
+        <p class="lead">fasT isn't a fork of another client or a skin on someone else's BitTorrent library. It was
+          written from the first byte with three goals, and every feature has to serve one of them.</p>
+      </div>
+      <div class="pillars">
+        <div class="pillar s">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9zM18 13l1 2.9 2.9 1.1-2.9 1-1 3-1.1-3-2.9-1 2.9-1.1z"/></svg></div>
+          <h3>Smart</h3>
+          <p class="say">It works out what your connection needs.</p>
+          <ul class="checks">
+            <li><b>Automatic speed.</b> Puts your download first and fills your line, keeping upload just under its
+              limit so browsing and calls stay smooth.</li>
+            <li><b>Compresses only what shrinks.</b> Spots video, music and zips within three blocks and stops trying.</li>
+            <li><b>Thinks ahead.</b> Downloads in order for videos, pauses before your disk fills up, and resumes after
+              a restart without rechecking everything.</li>
+            <li><b>Knows who's who.</b> Each peer's country and network, looked up on your own computer.</li>
+          </ul>
         </div>
-        <div class="card">
-          <h3>Speed presets <span class="new">smart</span></h3>
-          <p><b>Automatic</b> puts your download first and grows connections until your line is full, keeping
-            upload just under it. Or pick Maximum, Balanced or Light. There's a built-in speed test,
-            alternative limits and a schedule.</p>
+        <div class="pillar f">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2L4 14h6.5l-1 8L19 10h-6.5z"/></svg></div>
+          <h3>Fast</h3>
+          <p class="say">More through the same line.</p>
+          <ul class="checks">
+            <li><b>Compressed transfers.</b> Between fasT users, blocks are squeezed with zstd: 40 MB of text went
+              through a 2 MB/s upload in 4.5 seconds instead of 22.5.</li>
+            <li><b>Written in Rust.</b> Seeding 150 torrents idles at about 0.2% of one CPU core.</li>
+            <li><b>Finds sources quickly.</b> Trackers, DHT, peer exchange, web seeds, TCP and uTP, all at once.</li>
+            <li><b>Small.</b> The Linux download is 4 MB. The window, terminal version and command line are one program.</li>
+          </ul>
         </div>
-        <div class="card">
-          <h3>Chat, with consent</h3>
-          <p>Talk with other fasT users on the same torrent. Nobody can write to you until you accept,
-            and you see who's asking before you answer.</p>
-        </div>
-        <div class="card">
-          <h3>Who you're sharing with</h3>
-          <p>The Peers tab shows each peer's country and network. Lookups happen on your computer;
-            addresses are never sent anywhere.</p>
-        </div>
-        <div class="card">
-          <h3>Built for hundreds of torrents</h3>
-          <p>A download queue you can reorder, force start, download-in-order for videos, and a fair
-            connection budget. Seeding 150 torrents idles at about 0.2% of one CPU core.</p>
-        </div>
-        <div class="card">
-          <h3>Window, terminal, command line</h3>
-          <p>A GTK 4 window, a full terminal version for servers and SSH, and <code>fast get</code> to
-            download from scripts. One program does all three.</p>
-        </div>
-        <div class="card">
-          <h3>Careful by default</h3>
-          <p>Everything peers and trackers send is size-limited and checked. Torrents can't point fasT at
-            devices on your home network, and file names can't escape your download folder.</p>
-        </div>
-        <div class="card">
-          <h3>Stops before trouble</h3>
-          <p>Pauses before your disk fills up, stops seeding at a ratio if you want, and picks up where it
-            left off after a restart without rechecking everything.</p>
-        </div>
-        <div class="card">
-          <h3>Windows and Linux</h3>
-          <p>The same fasT on both, and they talk the fasT protocol to each other. Share fasT itself with
-            fasT: Create Torrent, pick the folder, seed.</p>
+        <div class="pillar x">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3.2v5.6c0 5.1-3.4 9.5-8 11.2-4.6-1.7-8-6.1-8-11.2V5.2zm-1.2 12.6l5.4-5.4-1.4-1.4-4 4-1.9-1.9-1.4 1.4z"/></svg></div>
+          <h3>Secure</h3>
+          <p class="say">Trusts nothing it hasn't checked.</p>
+          <ul class="checks">
+            <li><b>Every block hash-checked.</b> Between fasT users each block carries its own 64-bit hash, on top of
+              the torrent's own piece hashes.</li>
+            <li><b>Hostile input, handled.</b> Everything peers and trackers send is size-limited. Torrents can't reach
+              devices on your home network, and file names can't escape your download folder.</li>
+            <li><b>Encrypted connections</b>, and nothing reaches you in chat until you say yes.</li>
+            <li><b>Nothing hidden.</b> Open source, no telemetry, and downloads built by GitHub with a signed record
+              of the exact source. <a href="verify.html">Check it yourself</a>.</li>
+          </ul>
         </div>
       </div>
     </div>
   </section>
 
   <section class="block" id="fast-protocol">
-    <div class="wrap">
-      <h2>The fasT protocol</h2>
-      <p class="lead">When two fasT clients connect, they quietly agree to talk a little more than plain BitTorrent.
-        It rides on BitTorrent's standard extension mechanism, so other clients never notice and nothing breaks.</p>
-      <div class="two">
-        <div>
-          <ul class="steps">
-            <li><b>Compressed.</b> Blocks are compressed with zstd, against everything already sent on that
-              connection, so repeated patterns across a torrent shrink too. The slower your upload limit,
-              the harder it squeezes.</li>
-            <li><b>Smart about it.</b> Video, music and zip files don't compress, so fasT notices after three
-              blocks and sends them as they are, checking again now and then. It costs almost nothing when
-              it can't help.</li>
-            <li><b>Hash-checked per block.</b> Every block carries its own 64-bit hash, checked the moment
-              it arrives, so damage is caught and pinned on one block instead of a whole piece.</li>
-            <li><b>Chat goes first.</b> Messages skip ahead of queued data, so a slow line never holds a
-              message back.</li>
-          </ul>
-        </div>
-        <div class="grid" style="grid-template-columns: 1fr 1fr;">
-          <div class="card stat"><div class="num">5×</div><p>faster: 40 MB of text through a 2 MB/s upload limit in 4.5 s instead of 22.5 s</p></div>
-          <div class="card stat"><div class="num">8.6×</div><p>smaller for text, 9.7× for program libraries</p></div>
-          <div class="card stat"><div class="num">3 blocks</div><p>is all it takes to spot data that won't compress; from then on it goes out as it is</p></div>
-          <div class="card stat"><div class="num">64-bit</div><p>hash on every block, on top of the torrent's own piece hashes</p></div>
-        </div>
+    <div class="wrap two">
+      <div>
+        <span class="eyebrow">The fasT protocol</span>
+        <h2>Better when two fasT users meet</h2>
+        <p class="lead">fasT speaks standard BitTorrent with everyone. When the other side is fasT too, they quietly
+          switch on extras over BitTorrent's own extension mechanism, so other clients never notice and nothing breaks.</p>
+        <ul class="steps">
+          <li><b>Compressed.</b> zstd, against everything already sent on that connection, so patterns repeated
+            across a torrent shrink too. The slower your upload, the harder it squeezes.</li>
+          <li><b>Hash-checked per block.</b> Damage is caught the moment a block arrives and pinned on that block,
+            not a whole piece.</li>
+          <li><b>Chat goes first.</b> Messages skip ahead of queued data, so a busy line never holds one back.</li>
+        </ul>
+        <p style="margin: 0;"><a href="guide.html#fast-protocol">How it works, in detail</a></p>
       </div>
-      <p class="lead" style="margin-top: 22px;">As far as we know, no other BitTorrent client compresses transfers or offers chat like this.
-        <a href="guide.html#fast-protocol">How it works in detail</a>.</p>
+      <div class="compare">
+        <table>
+          <thead><tr><th></th><th class="y">Any client</th><th class="y">fasT to fasT</th></tr></thead>
+          <tbody>
+            <tr><td>Torrents, magnets, trackers, DHT, peer exchange</td><td class="y">✓</td><td class="y">✓</td></tr>
+            <tr><td>uTP and encrypted connections</td><td class="y">✓</td><td class="y">✓</td></tr>
+            <tr><td>Compressed transfers<small>up to 5× faster through a slow upload</small></td><td class="n">-</td><td class="y">✓</td></tr>
+            <tr><td>64-bit hash on every block<small>bad data caught instantly</small></td><td class="n">-</td><td class="y">✓</td></tr>
+            <tr><td>Chat that asks first<small>with profiles you see before saying yes</small></td><td class="n">-</td><td class="y">✓</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 
   <section class="block" id="chat">
     <div class="wrap">
-      <h2>Chat that asks first</h2>
-      <p class="lead">Ask the person seeding that file a question, or say thanks. On your terms.</p>
+      <span class="eyebrow">Chat</span>
+      <h2>Say thanks to whoever's seeding</h2>
+      <p class="lead">Ask the person sharing that file a question, or just say thanks. On your terms.</p>
       <div class="grid four">
         <div class="card"><h3>Both sides agree</h3><p>One asks, the other accepts or declines. Until then, nothing reaches you.</p></div>
-        <div class="card"><h3>See who's asking</h3><p>Their name and a line about themselves, plus what fasT checks itself: address, country, network, client, and how long you've been connected.</p></div>
+        <div class="card"><h3>See who's asking</h3><p>Their name and a line about themselves, plus what fasT checks itself: address, country, network, client and how long you've been connected.</p></div>
         <div class="card"><h3>No impersonation</h3><p>Names always show with the sender's address, and invisible characters that could fake a name are removed.</p></div>
         <div class="card"><h3>Nothing kept</h3><p>Chats live in memory and are gone when fasT quits. A "no" blocks that address from asking again for 10 minutes.</p></div>
       </div>
     </div>
   </section>
 
-  <section class="block" id="download">
+  <section class="block" id="anywhere">
+    <div class="wrap two">
+      <div class="term" aria-label="Using fasT from a terminal">
+        <div class="bar"><i></i><i></i><i></i></div>
+<pre><code><span class="c"># download without opening a window</span>
+<span class="p">$</span> fast get "magnet:?xt=urn:btih:..." -o ~/Downloads
+
+<span class="c"># the full app, in a terminal or over SSH</span>
+<span class="p">$</span> fast tui
+
+<span class="c"># share a folder</span>
+<span class="p">$</span> fast create ~/Videos/trip -o trip.torrent
+
+<span class="c"># how fast is my line?</span>
+<span class="p">$</span> fast speedtest</code></pre>
+      </div>
+      <div>
+        <span class="eyebrow">Anywhere</span>
+        <h2>A window, a terminal app and a command line</h2>
+        <p class="lead">Use the GTK 4 window on your desktop, the terminal version on a server, or
+          <code>fast get</code> in your scripts. It's all one program, with the same engine underneath.</p>
+        <ul class="checks">
+          <li>Built for hundreds of torrents: a reorderable queue, force start and a fair connection budget.</li>
+          <li>Alternative speed limits on a schedule, a seed ratio, a watch folder and background mode.</li>
+          <li>Windows and Linux talk the fasT protocol to each other.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="legit">
     <div class="wrap">
-      <h2>Download</h2>
-      <p class="lead">Version 0.1.0. Free software under the GNU GPL, version 3 or later.</p>
-      <div class="grid">
+      <span class="eyebrow">Trust</span>
+      <h2>Is fasT legit? Don't take our word for it.</h2>
+      <p class="lead">A program that talks to strangers on the internet should be easy to check.
+        Here's what anyone can verify, in a few minutes.</p>
+      <div class="grid four">
+        <div class="card"><h3>Every line is public</h3><p>The full source is on GitHub under the GPL-3.0: about 17,000 lines of Rust that you can read, build and change.</p></div>
+        <div class="card"><h3>Built by GitHub</h3><p>Downloads are built by GitHub's servers straight from the public source, with a signed record of exactly which code made them.</p></div>
+        <div class="card"><h3>Checksums</h3><p>Every file has a published SHA-256, so you can confirm your download wasn't changed on the way.</p></div>
+        <div class="card"><h3>Quiet on your network</h3><p>Besides BitTorrent itself, fasT only contacts a country database once a month, a speed test when you ask, and your router.</p></div>
+      </div>
+      <div class="verify-cta">
+        <p><b>Windows says "unknown publisher"?</b> That's because fasT isn't code-signed yet, not because something
+          is wrong. The verification page shows how to confirm your copy is the real one.</p>
+        <a class="btn" href="verify.html">How to check your download</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="faq">
+    <div class="wrap">
+      <span class="eyebrow">Questions</span>
+      <h2>Good to know</h2>
+      <div class="faq">
+        <div><h3>Is it really free?</h3><p>Yes. No ads, no paid version, no bundled offers, no account. fasT is free software under the GPL-3.0.</p></div>
+        <div><h3>Does it work with qBittorrent, Transmission and the rest?</h3><p>Yes. With other clients fasT speaks standard BitTorrent. The extras switch on between two fasT users.</p></div>
+        <div><h3>Does it hide my IP address?</h3><p>No. Like every BitTorrent client, the people you share with can see your IP address. If that matters to you, use a VPN.</p></div>
+        <div><h3>Is BitTorrent legal?</h3><p>BitTorrent is a legal way to share files, used for Linux systems, games, updates and open data. Only share what you have the right to share.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="download">
+    <div class="final">
+      <h2><span class="smart">Smart.</span> <span class="fast">Fast.</span> <span class="secure">Secure.</span> Free.</h2>
+      <p>Version 0.1.0, made by codeminute. Free software under the GNU GPL, version 3 or later.</p>
+      <div class="grid dl">
         <div class="card">
           <h3>Windows</h3>
-          <p>64-bit, Windows 10 or 11. Unzip it anywhere and double-click <code>fasT.exe</code>.
-            <code>fast-cli.exe</code> is the same program for Command Prompt.</p>
-          <div class="buttons" style="justify-content: flex-start; margin-top: 16px;">
+          <p>64-bit, Windows 10 or 11. Unzip it anywhere and double-click <code>fasT.exe</code>. No installer, no admin rights.</p>
+          <div class="buttons">
             <a class="btn main" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-windows-x64.zip">fasT-0.1.0-windows-x64.zip <small>31 MB</small></a>
           </div>
-          <p style="margin-top: 12px; font-size: 0.9em;">fasT isn't signed yet, so Windows may say it's from an unknown publisher:
-            click "More info", then "Run anyway".</p>
         </div>
         <div class="card">
           <h3>Linux</h3>
-          <p>64-bit PC with GTK 4.14+ and libadwaita 1.5+: Ubuntu 24.04, Debian 13, Fedora 40 or newer.
-            Run <code>./install.sh</code> to add it to your app menu, or just <code>./fast</code>.</p>
-          <div class="buttons" style="justify-content: flex-start; margin-top: 16px;">
+          <p>64-bit, with GTK 4.14+ and libadwaita 1.5+: Ubuntu 24.04, Debian 13, Fedora 40 or newer. Run <code>./install.sh</code>, no root needed.</p>
+          <div class="buttons">
             <a class="btn main" href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-linux-x86_64.tar.gz">fasT-0.1.0-linux-x86_64.tar.gz <small>4 MB</small></a>
           </div>
-          <p style="margin-top: 12px; font-size: 0.9em;">Prefer to build it yourself? See <a href="guide.html#build">building from source</a>.</p>
         </div>
       </div>
-      <p class="meta" style="text-align: left;">Checksums: <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/SHA256SUMS.txt">SHA256SUMS.txt</a> ·
-        All versions: <a href="https://github.com/codeminute-the-dev/fast/releases">releases on GitHub</a></p>
+      <p class="links"><a href="verify.html">Check your download</a> ·
+        <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/SHA256SUMS.txt">SHA256SUMS.txt</a> ·
+        <a href="guide.html#build">Build it yourself</a> ·
+        <a href="https://github.com/codeminute-the-dev/fast/releases">All releases</a></p>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>fasT is made by <b>codeminute</b>.</span>
-    <span>Free software under the GPL-3.0.</span>
+    <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
+    <span>Smart, fast and secure BitTorrent. Made by <b>codeminute</b>.</span>
     <span class="right">
       <a href="guide.html">Guide</a>
+      <a href="verify.html">Is it legit?</a>
       <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
       <a href="https://github.com/codeminute-the-dev/fast/issues">Report a problem</a>
     </span>
