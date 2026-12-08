@@ -85,7 +85,7 @@
       file (identified by its SHA-256) was built by that workflow, from that commit, of this repository. Nobody,
       including codeminute, can make a valid one for a file GitHub didn't build. You can see them on the
       repository's <a href="https://github.com/codeminute-the-dev/fast/attestations">attestations page</a>, or check
-      a file you downloaded with the <a href="https://cli.github.com">GitHub CLI</a>:</p>
+      a file you downloaded with the <a href="https://cli.github.com">GitHub CLI</a> (version 2.49 or newer):</p>
 <pre><code>gh attestation verify fasT-0.1.0-windows-x64.zip --repo codeminute-the-dev/fast</code></pre>
     <p>If the file is genuine, it reports that verification succeeded and shows the workflow that built it. If the
       file was changed in any way, it fails.</p>
