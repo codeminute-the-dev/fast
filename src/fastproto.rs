@@ -60,8 +60,19 @@ pub static SAVED_DOWN: AtomicU64 = AtomicU64::new(0);
 pub static BLOCKS_CHECKED: AtomicU64 = AtomicU64::new(0);
 
 /// What we offer, for our extension handshake.
+/// Extra connections ("lanes") we take from one fasT peer, besides the first.
+/// One TCP connection slows to a crawl on a line that drops even a few
+/// packets in ten thousand; several share the work and the losses.
+pub const LANES: u8 = 3;
+
 pub fn offer(chat: bool) -> Value {
-    dict().put("v", VERSION).put("zstd", 1i64).put("zs", WINDOW_LOG as i64).put("chat", chat as i64).build()
+    dict()
+        .put("v", VERSION)
+        .put("zstd", 1i64)
+        .put("zs", WINDOW_LOG as i64)
+        .put("chat", chat as i64)
+        .put("lanes", LANES as i64)
+        .build()
 }
 
 /// What the other side of one connection supports, learned from its

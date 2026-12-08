@@ -129,6 +129,11 @@ see it and work with fasT exactly as before.
   or less, 9 at 1 MiB/s or less), since CPU is cheap next to a slow line. Data that doesn't
   compress (video, archives) is noticed after three blocks and sent as it is, checking
   again now and then.
+- Lanes: when one or two fasT users carry most of a download, fasT opens up to three extra
+  TCP connections to them (`"lanes": 3` in the offer). One connection slows to a crawl when
+  the path drops even a few packets in ten thousand; blocks spread over several lanes
+  don't. On a 14 ms, 0.05% loss test link, 1 GiB took a median of 42.6 s over one
+  connection and 7.6 s with lanes (seven runs each). Lanes show as one row flagged `L`; when seeding they share one upload slot.
 - Chat messages go ahead of queued blocks at both ends, so a slow download limit doesn't
   hold a message back behind seconds of data.
 - Older fasT versions get blocks compressed one at a time; plain BitTorrent clients get

@@ -928,7 +928,7 @@ impl Details {
         self.peers_note.set_label(&format!(
             "{} connected, {} connecting. Flags: D downloading from them, U uploading to them, \
              d/u interested but choked, I they connected to us, E encrypted, P over uTP, F fasT protocol \
-             (compressed, hash-checked blocks), S snubbed.{source}",
+             (compressed, hash-checked blocks), L extra lanes to that fasT user, S snubbed.{source}",
             s.peers, s.connecting
         ));
     }

@@ -479,6 +479,14 @@ struct Peer {
     reqq: usize,
     listen_port: Option<u16>,
     pex_sent: HashSet<SocketAddr>,
+    /// An extra connection to a fasT peer we already talk to (see
+    /// `open_lanes`). It moves data; chat, PEX and the peer list go
+    /// through the first connection.
+    lane: bool,
+    /// Extra lanes they take, from their fasT offer (0: none, not fasT).
+    lanes_ok: u8,
+    /// No new lane to them before then.
+    lane_retry: Option<Instant>,
     _slot: ConnSlot,
 }
 
@@ -776,6 +784,8 @@ pub struct Torrent {
     inbox: mpsc::UnboundedSender<TorrentMsg>,
     peer_tx: mpsc::UnboundedSender<(PeerKey, PeerEvent)>,
     snap_tx: watch::Sender<Arc<Snapshot>>,
+    /// Lane connections being dialed, and whose they are.
+    lane_dials: HashMap<PeerKey, Hash>,
     ticks: u64,
     last_optimistic: Instant,
     optimistic: Option<PeerKey>,
@@ -875,6 +885,7 @@ pub fn spawn(source: Source0, save_dir: PathBuf, shared: Arc<Shared>, resume: Op
         file_wanted: resume.as_ref().map(|r| r.file_wanted.clone()).unwrap_or_default(),
         peers: HashMap::new(),
         connecting: HashMap::new(),
+        lane_dials: HashMap::new(),
         chat_cooldown: HashMap::new(),
         candidates: HashMap::new(),
         banned: HashSet::new(),
@@ -1066,8 +1077,10 @@ impl Torrent {
             p.has = has;
             p.has_raw = None;
             p.haves_pending.clear();
-            for i in p.has.iter_set() {
-                self.picker.availability[i] += 1;
+            if !p.lane {
+                for i in p.has.iter_set() {
+                    self.picker.availability[i] += 1;
+                }
             }
         }
 
@@ -1553,7 +1566,7 @@ impl Torrent {
         for &(i, b) in &p.requests {
             self.picker.release(i, b);
         }
-        if self.info.is_some() {
+        if self.info.is_some() && !p.lane {
             for i in p.has.iter_set() {
                 if let Some(a) = self.picker.availability.get_mut(i) {
                     *a = a.saturating_sub(1);
@@ -1563,11 +1576,93 @@ impl Torrent {
         if self.optimistic == Some(k) {
             self.optimistic = None;
         }
-        for a in [Some(p.addr), p.public_addr()].into_iter().flatten() {
-            if let Some(c) = self.candidates.get_mut(&a) {
-                c.busy = false;
-                c.next_try = Instant::now() + retry;
+        // Still talking to them over another lane?
+        let sibling = self.peers.iter().filter(|(_, q)| q.id == p.id).map(|(k, q)| (*k, q.lane)).min_by_key(|s| s.1);
+        match sibling {
+            Some((other, true)) if !p.lane => {
+                // The first connection went; a lane takes its place.
+                let q = self.peers.get_mut(&other).unwrap();
+                q.lane = false;
+                q.lane_retry = p.lane_retry;
+                if self.info.is_some() {
+                    for i in q.has.iter_set() {
+                        if let Some(a) = self.picker.availability.get_mut(i) {
+                            *a += 1;
+                        }
+                    }
+                }
             }
+            Some(_) => {
+                if p.lane && p.since.elapsed() < Duration::from_secs(10) {
+                    // They hung up on a new lane: don't keep trying.
+                    if let Some(main) = self.peers.values_mut().find(|q| q.id == p.id && !q.lane) {
+                        main.lane_retry = Some(Instant::now() + Duration::from_secs(300));
+                    }
+                }
+            }
+            None => {
+                for a in [Some(p.addr), p.public_addr()].into_iter().flatten() {
+                    if let Some(c) = self.candidates.get_mut(&a) {
+                        c.busy = false;
+                        c.next_try = Instant::now() + retry;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The connection that speaks for this peer (lanes only move data).
+    fn main_of(&self, k: PeerKey) -> PeerKey {
+        let Some(p) = self.peers.get(&k) else { return k };
+        if !p.lane {
+            return k;
+        }
+        self.peers.iter().find(|(_, q)| q.id == p.id && !q.lane).map(|(k, _)| *k).unwrap_or(k)
+    }
+
+    /// Open extra connections ("lanes") to fasT peers that carry most of a
+    /// transfer. One TCP connection is held back by the smallest packet
+    /// loss on the way (each loss halves its pace); a few in parallel keep
+    /// a fast line full. Only when few peers are involved: with many, the
+    /// swarm already gives us parallel connections.
+    ///
+    /// The downloader opens lanes, and so does an uploader that opened the
+    /// first connection: it knows the other side takes incoming ones, which
+    /// covers a downloader whose own port can't be reached.
+    fn open_lanes(&mut self) {
+        if self.phase != Phase::Ready {
+            return;
+        }
+        let complete = self.complete();
+        let sending_to_us = self.peers.values().filter(|p| !p.lane && p.am_interested && !p.peer_choking).count();
+        let we_send_to = self.peers.values().filter(|p| !p.lane && p.peer_interested && !p.am_choking).count();
+        let now = Instant::now();
+        let mains: Vec<PeerKey> = self.peers.iter().filter(|(_, p)| !p.lane && p.lanes_ok > 0).map(|(k, _)| *k).collect();
+        for k in mains {
+            let p = &self.peers[&k];
+            if p.lane_retry.is_some_and(|t| t > now) {
+                continue;
+            }
+            let Some(addr) = p.public_addr() else { continue };
+            let id = p.id;
+            let (down, up) =
+                self.peers.values().filter(|q| q.id == id).fold((0, 0), |(d, u), q| (d + q.down.rate, u + q.up.rate));
+            let pulling = !complete && p.am_interested && !p.peer_choking && sending_to_us <= 4 && down >= 256 << 10;
+            let pushing = !p.incoming && p.peer_interested && !p.am_choking && we_send_to <= 4 && up >= 256 << 10;
+            if !pulling && !pushing {
+                continue;
+            }
+            let open = self.peers.values().filter(|q| q.id == id).count() + self.lane_dials.values().filter(|d| **d == id).count();
+            if open > p.lanes_ok.min(fastproto::LANES) as usize {
+                continue;
+            }
+            // One at a time, a few seconds apart.
+            self.peers.get_mut(&k).unwrap().lane_retry = Some(now + Duration::from_secs(3));
+            let key = self.shared.next_key();
+            self.connecting.insert(key, (addr, false, ConnSlot::new(&self.shared)));
+            self.lane_dials.insert(key, id);
+            let ours = Handshake::ours(self.info_hash, self.shared.peer_id);
+            tokio::spawn(peer::connect(key, addr, ours, self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, None));
         }
     }
 
@@ -1575,6 +1670,7 @@ impl Torrent {
         match ev {
             PeerEvent::Connected { handshake, tx, encrypted, utp } => {
                 let Some((addr, incoming, mut slot)) = self.connecting.remove(&k) else { return };
+                self.lane_dials.remove(&k);
                 slot.established();
                 if !self.active() || handshake.peer_id == self.shared.peer_id {
                     if handshake.peer_id == self.shared.peer_id {
@@ -1583,16 +1679,27 @@ impl Torrent {
                     }
                     return; // dropping tx closes it
                 }
-                if let Some((&old_k, old)) = self.peers.iter().find(|(_, p)| p.id == handshake.peer_id) {
-                    // We both dialed each other. Both sides must keep the same
-                    // connection: the one opened by the smaller peer id.
-                    let keep_outgoing = self.shared.peer_id < handshake.peer_id;
-                    let new_preferred = !incoming == keep_outgoing;
-                    let old_preferred = !old.incoming == keep_outgoing;
-                    if new_preferred && !old_preferred {
-                        self.drop_peer_retry(old_k, Duration::from_secs(600));
+                let mut lane = false;
+                if let Some((&old_k, old)) = self.peers.iter().find(|(_, p)| p.id == handshake.peer_id && !p.lane) {
+                    let open = self.peers.values().filter(|p| p.id == handshake.peer_id).count();
+                    if old.lanes_ok > 0 {
+                        // A fasT peer adding a lane to the one we have, unless
+                        // that makes too many (both sides can open lanes).
+                        if open > fastproto::LANES as usize {
+                            return;
+                        }
+                        lane = true;
                     } else {
-                        return;
+                        // We both dialed each other. Both sides must keep the
+                        // same connection: the one opened by the smaller peer id.
+                        let keep_outgoing = self.shared.peer_id < handshake.peer_id;
+                        let new_preferred = !incoming == keep_outgoing;
+                        let old_preferred = !old.incoming == keep_outgoing;
+                        if new_preferred && !old_preferred {
+                            self.drop_peer_retry(old_k, Duration::from_secs(600));
+                        } else {
+                            return;
+                        }
                     }
                 }
                 let n = self.picker.num;
@@ -1631,6 +1738,9 @@ impl Torrent {
                     reqq: 250,
                     listen_port: None,
                     pex_sent: HashSet::new(),
+                    lane,
+                    lanes_ok: 0,
+                    lane_retry: None,
                     _slot: slot,
                 };
                 if handshake.supports_extensions() {
@@ -1659,7 +1769,13 @@ impl Torrent {
                 self.peers.insert(k, p);
             }
             PeerEvent::Closed { connected, .. } => {
-                if let Some((addr, _, _slot)) = self.connecting.remove(&k) {
+                if let Some(id) = self.lane_dials.remove(&k) {
+                    // A lane that couldn't connect: try again much later.
+                    self.connecting.remove(&k);
+                    if let Some(main) = self.peers.values_mut().find(|q| q.id == id && !q.lane) {
+                        main.lane_retry = Some(Instant::now() + Duration::from_secs(120));
+                    }
+                } else if let Some((addr, _, _slot)) = self.connecting.remove(&k) {
                     if let Some(c) = self.candidates.get_mut(&addr) {
                         c.busy = false;
                         c.failures += 1;
@@ -1698,9 +1814,13 @@ impl Torrent {
                 self.fill_requests(k);
             }
             Message::Interested => {
-                self.peers.get_mut(&k).unwrap().peer_interested = true;
-                let unchoked = self.peers.values().filter(|p| !p.am_choking).count();
-                if unchoked < self.shared.upload_slots() && self.phase == Phase::Ready {
+                let p = self.peers.get_mut(&k).unwrap();
+                p.peer_interested = true;
+                let id = p.id;
+                // Upload slots go to people; their extra lanes share one.
+                let owner_unchoked = self.peers.values().any(|q| q.id == id && !q.am_choking);
+                let unchoked: HashSet<Hash> = self.peers.values().filter(|q| !q.am_choking).map(|q| q.id).collect();
+                if (owner_unchoked || unchoked.len() < self.shared.upload_slots()) && self.phase == Phase::Ready {
                     let p = self.peers.get_mut(&k).unwrap();
                     p.am_choking = false;
                     p.send(Message::Unchoke);
@@ -1722,7 +1842,9 @@ impl Torrent {
                     return;
                 }
                 p.has.set(i);
-                self.picker.availability[i] += 1;
+                if !p.lane {
+                    self.picker.availability[i] += 1;
+                }
                 if !p.am_interested && self.picker.need.get(i) && self.phase == Phase::Ready {
                     p.am_interested = true;
                     p.send(Message::Interested);
@@ -1738,12 +1860,17 @@ impl Torrent {
                     p.has_raw = Some(bytes);
                     return;
                 }
-                for i in p.has.iter_set() {
-                    self.picker.availability[i] = self.picker.availability[i].saturating_sub(1);
+                let counts = !p.lane;
+                if counts {
+                    for i in p.has.iter_set() {
+                        self.picker.availability[i] = self.picker.availability[i].saturating_sub(1);
+                    }
                 }
                 p.has = Bitfield::from_bytes(&bytes, self.picker.num);
-                for i in p.has.iter_set() {
-                    self.picker.availability[i] += 1;
+                if counts {
+                    for i in p.has.iter_set() {
+                        self.picker.availability[i] += 1;
+                    }
                 }
                 if self.drop_if_both_seeds(k) {
                     return;
@@ -2088,6 +2215,11 @@ impl Torrent {
                     p.fast = m.int(fastproto::NAME).filter(|i| (1..=255).contains(i)).map(|i| i as u8);
                 }
                 p.chat_ok = p.fast.is_some() && v.get(fastproto::NAME).and_then(|f| f.int("chat")) == Some(1);
+                p.lanes_ok = if p.fast.is_some() {
+                    v.get(fastproto::NAME).and_then(|f| f.int("lanes")).unwrap_or(0).clamp(0, 8) as u8
+                } else {
+                    0
+                };
                 if let Some(c) = v.str("v") {
                     p.client = c.chars().take(40).collect();
                 }
@@ -2118,6 +2250,7 @@ impl Torrent {
             UT_METADATA => self.on_metadata_msg(k, &payload),
             fastproto::OUR_ID if payload.first() == Some(&fastproto::CHAT) => {
                 if let Ok((v, _)) = bencode::decode_prefix(&payload[1..]) {
+                    let k = self.main_of(k);
                     self.on_chat(k, &v);
                 }
             }
@@ -2395,7 +2528,7 @@ impl Torrent {
             return;
         }
         let current: HashMap<SocketAddr, u8> = self.peers.values().filter_map(|p| Some((p.public_addr()?, p.pex_flags()))).collect();
-        for p in self.peers.values_mut() {
+        for p in self.peers.values_mut().filter(|p| !p.lane) {
             let Some(ext) = p.ut_pex else { continue };
             let own = p.public_addr();
             let added: Vec<SocketAddr> =
@@ -2596,6 +2729,9 @@ impl Torrent {
                 self.endgame = !unstarted && need > 0;
             }
             self.connect_more();
+            if self.ticks % 2 == 0 {
+                self.open_lanes();
+            }
             self.announce_due();
             self.dht_due();
             self.webseed_due();
@@ -2672,12 +2808,18 @@ impl Torrent {
             return;
         }
         let seeding = self.complete();
-        let mut ranked: Vec<(u64, PeerKey)> = self
-            .peers
-            .iter()
-            .filter(|(_, p)| p.peer_interested)
-            .map(|(k, p)| (if seeding { p.up.rate } else { p.down.rate }, *k))
-            .collect();
+        // Slots go to people, not connections: a fasT peer's extra lanes
+        // share its slot and count towards its rate.
+        let mut people: HashMap<Hash, (u64, bool, PeerKey)> = HashMap::new();
+        for (k, p) in &self.peers {
+            let e = people.entry(p.id).or_insert((0, false, *k));
+            e.0 += if seeding { p.up.rate } else { p.down.rate };
+            e.1 |= p.peer_interested;
+            if !p.lane {
+                e.2 = *k;
+            }
+        }
+        let mut ranked: Vec<(u64, PeerKey)> = people.values().filter(|v| v.1).map(|v| (v.0, v.2)).collect();
         ranked.sort_by(|a, b| b.0.cmp(&a.0));
         let slots = self.shared.upload_slots().max(1);
         let mut unchoke: HashSet<PeerKey> = ranked.iter().take(slots).map(|r| r.1).collect();
@@ -2689,8 +2831,9 @@ impl Torrent {
         if let Some(o) = self.optimistic {
             unchoke.insert(o);
         }
-        for (k, p) in self.peers.iter_mut() {
-            let want = unchoke.contains(k);
+        let chosen: HashSet<Hash> = unchoke.iter().filter_map(|k| self.peers.get(k)).map(|p| p.id).collect();
+        for p in self.peers.values_mut() {
+            let want = chosen.contains(&p.id);
             if want && p.am_choking {
                 p.am_choking = false;
                 p.send(Message::Unchoke);
@@ -2822,7 +2965,7 @@ impl Torrent {
             uploaded: self.uploaded,
             down_rate: self.down.rate,
             up_rate: self.up.rate,
-            peers: self.peers.len(),
+            peers: self.peers.values().filter(|p| !p.lane).count(),
             seeds: self.peers.values().filter(|p| p.has.all()).count(),
             incoming: self.peers.values().filter(|p| p.incoming).count(),
             connecting: self.connecting.len(),
@@ -2891,10 +3034,18 @@ impl Torrent {
             })
             .collect();
         let n = self.picker.num.max(1);
+        // Extra lanes show as part of their peer's row.
+        let mut lanes: HashMap<Hash, (u32, u64, u64, u64, u64)> = HashMap::new();
+        for p in self.peers.values().filter(|p| p.lane) {
+            let e = lanes.entry(p.id).or_default();
+            *e = (e.0 + 1, e.1 + p.down.rate, e.2 + p.up.rate, e.3 + p.downloaded, e.4 + p.uploaded);
+        }
         let mut peers: Vec<PeerSnap> = self
             .peers
             .iter()
+            .filter(|(_, p)| !p.lane)
             .map(|(&key, p)| {
+                let extra = lanes.get(&p.id).copied().unwrap_or_default();
                 let mut flags = String::new();
                 if !p.peer_choking && p.am_interested {
                     flags.push('D');
@@ -2921,6 +3072,9 @@ impl Torrent {
                 if p.snubbed {
                     flags.push('S');
                 }
+                if extra.0 > 0 {
+                    flags.push('L');
+                }
                 PeerSnap {
                     key,
                     can_chat: p.chat_ok && self.shared.chat_offered(),
@@ -2933,10 +3087,10 @@ impl Torrent {
                     client: p.client.clone(),
                     flags,
                     progress: p.has.count() as f64 / n as f64,
-                    down_rate: p.down.rate,
-                    up_rate: p.up.rate,
-                    downloaded: p.downloaded,
-                    uploaded: p.uploaded,
+                    down_rate: p.down.rate + extra.1,
+                    up_rate: p.up.rate + extra.2,
+                    downloaded: p.downloaded + extra.3,
+                    uploaded: p.uploaded + extra.4,
                 }
             })
             .collect();

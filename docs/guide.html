@@ -111,6 +111,7 @@ cd fasT-0.1.0-linux-x86_64
       <tr><td><code>E</code></td><td>the connection is encrypted</td></tr>
       <tr><td><code>P</code></td><td>over uTP (BitTorrent over UDP)</td></tr>
       <tr><td><code>F</code></td><td>the fasT protocol is on: compressed, hash-checked blocks</td></tr>
+      <tr><td><code>L</code></td><td>extra lanes: more connections to the same fasT user (shown as one row)</td></tr>
       <tr><td><code>S</code></td><td>snubbed: they stopped sending</td></tr>
     </table>
 
@@ -188,12 +189,25 @@ cd fasT-0.1.0-linux-x86_64
     <p>Every block carries a 64-bit XXH3 hash, seeded with the block's place in the torrent, and is checked
       the moment it arrives. Damage is caught at once and pinned on one block, before the piece is put
       together. The torrent's own piece hashes are still checked as always.</p>
+    <h3>Lanes</h3>
+    <p>One TCP connection can't use a fast line if the path drops even a few packets in ten thousand: each
+      loss halves its pace, and on a short ping it climbs back slowly. When most of a download comes from one
+      or two fasT users, fasT opens up to three extra connections ("lanes") to them, a few seconds apart.
+      Blocks spread over all of them, so a lost packet only slows one lane. On a test link with a 14 ms ping
+      and 0.05% packet loss, sending 1 GiB took a median of 42.6 seconds over one connection and 7.6 seconds
+      with lanes (seven runs each).</p>
+    <p>Lanes show as one row with an <code>L</code> in the Flags column. When you seed, a fasT user's lanes
+      share one upload slot, so nobody gets more than their turn. With many peers, fasT opens no lanes: the
+      swarm is already many connections.</p>
     <h3>Chat first</h3>
     <p>Chat messages skip ahead of queued blocks at both ends, so a slow download limit never holds a
       message back behind seconds of data.</p>
     <h3>On the wire</h3>
     <p>Each side offers the protocol in its extension handshake:</p>
-<pre><code>"fasT": { "v": 2, "zstd": 1, "zs": 20, "chat": 1 }</code></pre>
+<pre><code>"fasT": { "v": 2, "zstd": 1, "zs": 20, "chat": 1, "lanes": 3 }</code></pre>
+    <p><code>lanes</code> is how many extra connections that side takes from one peer. An extra connection
+      with the same peer id is a lane only if the other side offered lanes; otherwise the usual rule for
+      duplicates applies.</p>
     <p>Blocks between fasT peers then travel as fasT messages instead of plain <code>piece</code> messages:</p>
 <pre><code>[1] [codec] [index: u32] [begin: u32] [raw length: u32] [xxh3: u64] [body]
 codec 0 = as is, 1 = zstd (this block alone), 2 = zstd (the connection's stream)

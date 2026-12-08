@@ -1124,6 +1124,7 @@ fn draw_help(f: &mut Frame) {
         Line::raw("  I they connected to us    S snubbed (stopped sending)"),
         Line::raw("  E encrypted connection    P over uTP (UDP)"),
         Line::raw("  F fasT protocol: compressed, hash-checked blocks"),
+        Line::raw("  L extra lanes (connections) to that fasT user"),
         Line::raw(""),
         Line::styled("  Press any key to close", Style::new().fg(Color::DarkGray)),
     ];
