@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=fasT
+GenericName=BitTorrent Client
+Comment=Download and share files with BitTorrent
+Exec=fast open %U
+Icon=app.fast.Fast
+Terminal=false
+StartupNotify=true
+StartupWMClass=app.fast.Fast
+Categories=Network;FileTransfer;P2P;GTK;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+Keywords=torrent;magnet;download;bittorrent;

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#4a96ef"/>
+      <stop offset="1" stop-color="#1a5fb4"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="10" width="112" height="112" rx="26" fill="#0d3a75" opacity="0.35"/>
+  <rect x="8" y="6" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8" y="6" width="112" height="58" rx="26" fill="url(#shine)"/>
+  <rect x="20" y="40" width="22" height="7" rx="3.5" fill="#ffffff" opacity="0.5"/>
+  <rect x="14" y="54" width="30" height="7" rx="3.5" fill="#ffffff" opacity="0.75"/>
+  <rect x="22" y="68" width="20" height="7" rx="3.5" fill="#ffffff" opacity="0.5"/>
+  <path d="M65 28 Q65 24 69 24 H87 Q91 24 91 28 V60 H103 Q108.5 60 104.8 64.2 L80.9 91.6 Q78 95 75.1 91.6 L51.2 64.2 Q47.5 60 53 60 H65 Z" fill="#ffffff"/>
+  <rect x="52" y="100" width="52" height="7" rx="3.5" fill="#ffffff" opacity="0.9"/>
+</svg>

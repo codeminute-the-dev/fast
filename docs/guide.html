@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide · fasT</title>
+<meta name="description" content="How to install and use fasT, the BitTorrent client with its own protocol: the window, speed presets, chat, the command line, settings and how the fasT protocol works.">
+<meta name="author" content="codeminute">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="">fasT</a>
+    <nav class="links">
+      <a href="./#features" class="hide-s">Features</a>
+      <a href="./#fast-protocol" class="hide-s">fasT protocol</a>
+      <a href="guide.html" class="here">Guide</a>
+      <a href="./#download">Download</a>
+      <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap guide">
+  <aside class="toc">
+    <b>Guide</b>
+    <a href="#install">Install</a>
+    <a href="#adding">Adding torrents</a>
+    <a href="#window">The window</a>
+    <a href="#speed">Speed and limits</a>
+    <a href="#folders">Folders and background</a>
+    <a href="#chat">Chat</a>
+    <a href="#fast-protocol">The fasT protocol</a>
+    <a href="#peers">Peer country and network</a>
+    <a href="#cli">Command line</a>
+    <a href="#tui">Terminal version</a>
+    <a href="#settings">Settings</a>
+    <a href="#security">Security</a>
+    <a href="#faq">Questions</a>
+    <a href="#build">Building from source</a>
+  </aside>
+
+  <article class="doc">
+    <h1>Guide</h1>
+    <p>Everything fasT does and how to use it. fasT is made by codeminute and is free software under the
+      GNU GPL, version 3 or later.</p>
+
+    <h2 id="install">Install</h2>
+    <h3>Windows</h3>
+    <ul>
+      <li>Download <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-windows-x64.zip">fasT-0.1.0-windows-x64.zip</a>
+        (64-bit, Windows 10 or 11) and unzip it anywhere, for example in your Documents or Programs folder.</li>
+      <li>Double-click <code>fasT.exe</code>. Keep the folder together: the <code>.dll</code> files and the
+        <code>share</code> folder are GTK, the toolkit the window is made with.</li>
+      <li><code>fast-cli.exe</code> is the same program for Command Prompt or PowerShell
+        (<code>fast-cli get</code>, <code>fast-cli tui</code> and so on).</li>
+      <li>fasT isn't signed yet, so Windows may say it's from an unknown publisher: click "More info",
+        then "Run anyway". The first time it runs, Windows Firewall may ask whether fasT can use the
+        network. Allow it, or other people can't connect to you.</li>
+    </ul>
+    <h3>Linux</h3>
+    <ul>
+      <li>Download <a href="https://github.com/codeminute-the-dev/fast/releases/download/v0.1.0/fasT-0.1.0-linux-x86_64.tar.gz">fasT-0.1.0-linux-x86_64.tar.gz</a>.
+        It needs GTK 4.14+ and libadwaita 1.5+, which come with Ubuntu 24.04, Debian 13, Fedora 40 and newer.</li>
+      <li>Unpack it and run <code>./install.sh</code>. No root needed: it puts <code>fast</code> in
+        <code>~/.local/bin</code>, adds fasT to your app menu, and asks whether fasT should open magnet
+        links and .torrent files. <code>./install.sh --remove</code> takes it out again.</li>
+      <li>Or skip installing and just run <code>./fast</code> from the folder.</li>
+    </ul>
+<pre><code>tar xzf fasT-0.1.0-linux-x86_64.tar.gz
+cd fasT-0.1.0-linux-x86_64
+./install.sh</code></pre>
+
+    <h2 id="adding">Adding torrents</h2>
+    <ul>
+      <li>The <b>Add</b> button (<kbd>Ctrl</kbd>+<kbd>O</kbd>) takes a .torrent file, a magnet link or an info hash.</li>
+      <li>Drop .torrent files or magnet links onto the window, or paste them into the list
+        (<kbd>Ctrl</kbd>+<kbd>V</kbd>). A magnet link on your clipboard is offered when the window comes forward.</li>
+      <li>Clicking a magnet link in your browser hands it to fasT, if fasT opens magnet links on your system.</li>
+      <li>Only one fasT runs at a time: opening it again (or opening a link) hands the link to the open
+        window and brings it forward.</li>
+    </ul>
+
+    <h2 id="window">The window</h2>
+    <ul>
+      <li>The sidebar filters the list: downloading, seeding, queued, paused, errors. Search with
+        <kbd>Ctrl</kbd>+<kbd>F</kbd>, or just start typing.</li>
+      <li>Right-click a torrent for everything you can do with it: pause or resume, force start, download
+        in order (to watch a video early), move in the queue, open, open folder, copy magnet link, verify
+        data, move the files, its own speed limit, add trackers, remove with or without the files. Select
+        several to act on all of them. <kbd>Space</kbd> pauses or resumes, <kbd>Delete</kbd> removes.</li>
+      <li>The details below the list have six tabs: <b>General</b> (with a map of the pieces you have),
+        <b>Peers</b>, <b>Files</b> (choose what to download), <b>Trackers</b>, <b>Speed</b> (a graph of the
+        last 5 minutes) and <b>Chat</b>. fasT remembers the tab you had open.</li>
+      <li><b>Create Torrent</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>) makes a .torrent from a file
+        or folder and starts seeding it. <b>Statistics</b> (<kbd>Ctrl</kbd>+<kbd>I</kbd>) shows this
+        session's and all-time totals, and what the fasT protocol saved.</li>
+      <li>The bottom bar holds the speed preset, the speed limits and the alternative limits switch.
+        Everything else is in <b>Preferences</b> (<kbd>Ctrl</kbd>+<kbd>,</kbd>).</li>
+    </ul>
+    <p>In the Peers tab, the Flags column tells you about each connection:</p>
+    <table>
+      <tr><th>flag</th><th>means</th></tr>
+      <tr><td><code>D</code> / <code>U</code></td><td>downloading from them / uploading to them</td></tr>
+      <tr><td><code>d</code> / <code>u</code></td><td>interested, but choked</td></tr>
+      <tr><td><code>I</code></td><td>they connected to us</td></tr>
+      <tr><td><code>E</code></td><td>the connection is encrypted</td></tr>
+      <tr><td><code>P</code></td><td>over uTP (BitTorrent over UDP)</td></tr>
+      <tr><td><code>F</code></td><td>the fasT protocol is on: compressed, hash-checked blocks</td></tr>
+      <tr><td><code>S</code></td><td>snubbed: they stopped sending</td></tr>
+    </table>
+
+    <h2 id="speed">Speed and limits</h2>
+    <p>Enter your plan's speeds in Preferences, Speed, or press <b>Measure</b> to run a 20 second test
+      against speed.cloudflare.com (only when you press it). Then pick a preset:</p>
+    <table>
+      <tr><th>preset</th><th>does</th></tr>
+      <tr><td><b>Automatic</b></td><td>Download first. Watches the speed every few seconds and raises connections,
+        peers per torrent and downloads at once until your line is full. Keeps upload just under the line
+        so it never chokes the download.</td></tr>
+      <tr><td><b>Maximum</b></td><td>The whole connection: no download limit, up to 2,000 connections, many upload slots.</td></tr>
+      <tr><td><b>Balanced</b></td><td>About 85% of your download and 75% of your upload, leaving room for browsing, games and calls.</td></tr>
+      <tr><td><b>Light</b></td><td>About 40% down and 20% up and few connections, for running in the background.</td></tr>
+      <tr><td><b>Custom</b></td><td>Your own numbers. Changing any limit or connection setting switches to it.</td></tr>
+    </table>
+    <p><b>Alternative limits</b> are a slower set you switch on from the bottom bar, or on a schedule
+      (for example 9 to 17 on weekdays). Each torrent can also have its own limits (right-click it).</p>
+
+    <h2 id="folders">Folders and background</h2>
+    <ul>
+      <li><b>Move finished downloads to</b>: completed downloads move there and keep seeding.</li>
+      <li><b>Watch folder</b>: .torrent files saved there are added automatically and renamed to
+        <code>.torrent.added</code>.</li>
+      <li><b>Keep running in the background</b>: closing the window keeps downloading and seeding.
+        Opening fasT again brings the window back; the main menu quits.</li>
+      <li><b>Start when I log in</b>: starts fasT with the window closed when you log in.</li>
+      <li>fasT pauses before your disk gets too full (<code>min_free_mib</code>) and can stop seeding at
+        a ratio (<code>seed_ratio</code>). After a restart it picks up where it left off; files are only
+        rechecked if they changed.</li>
+    </ul>
+
+    <h2 id="chat">Chat</h2>
+    <p>Chat with other fasT users on the same torrent, from its Chat tab. Only the window offers chat.</p>
+    <ul>
+      <li><b>Both sides agree first.</b> One asks, the other accepts or declines. Nobody can write to you
+        until you accept. A request shows up as a notice in the window, and as a desktop notification
+        when the window isn't in front.</li>
+      <li><b>See who's asking.</b> "See Who" shows their name and a line about themselves (you set yours
+        in Preferences, Network), plus what fasT checks itself: their address, country and network,
+        client, how much of the torrent they have, how long you've been connected, what you've traded,
+        and whether the connection is encrypted.</li>
+      <li><b>No impersonation.</b> Names always appear with the sender's address. Invisible characters and
+        text-direction tricks are removed from names and messages.</li>
+      <li><b>Group chat.</b> Your messages go to everyone on that torrent you're chatting with. Nothing is
+        passed along to people who never agreed to talk with each other.</li>
+      <li><b>Limits.</b> Messages are plain text, up to 500 characters, and rate limited. Declining someone
+        means that address can't ask again for 10 minutes. Only 10 requests can wait at once.</li>
+      <li><b>Nothing is kept.</b> Chats live in memory and are gone when fasT quits. Switching chat off
+        (Preferences, Network) ends every chat and turns down requests.</li>
+    </ul>
+    <div class="note"><p>Chat travels inside your BitTorrent connection. With encryption on (the default) it's
+      hidden from casual snooping, but BitTorrent's encryption isn't strong security: don't send passwords
+      or anything secret.</p></div>
+
+    <h2 id="fast-protocol">The fasT protocol</h2>
+    <p>When two fasT clients connect, they agree to talk a little more than plain BitTorrent. The fasT
+      protocol travels as a standard BitTorrent extension (BEP 10) named <code>fasT</code>, so other clients
+      never see it and work with fasT exactly as before.</p>
+    <h3>Compression</h3>
+    <ul>
+      <li>Blocks are compressed with zstd. Each connection keeps one compression stream, so every block is
+        compressed against what was already sent on that connection, up to 1 MiB back. Blocks still
+        travel one by one, each checked on its own.</li>
+      <li>On real files sent in BitTorrent's shuffled order, that's about twice as good as compressing
+        blocks one at a time: text 8.6 times smaller instead of 4.2, program libraries 9.7 instead of 4.4.
+        Through a 2 MB/s upload limit, 40 MB of either arrived in 4.5 seconds instead of 22.5.</li>
+      <li>The slower the upload limit, the harder it squeezes: zstd level 3 normally, 6 at 8 MiB/s or
+        less, 9 at 1 MiB/s or less. CPU is cheap next to a slow line.</li>
+      <li>Most things people share (video, music, zip files, Linux ISOs) are already compressed. fasT
+        notices after three blocks that won't shrink by at least 1/16 and sends them as they are,
+        trying again now and then. It costs almost nothing when it can't help.</li>
+    </ul>
+    <h3>Per-block hashes</h3>
+    <p>Every block carries a 64-bit XXH3 hash, seeded with the block's place in the torrent, and is checked
+      the moment it arrives. Damage is caught at once and pinned on one block, before the piece is put
+      together. The torrent's own piece hashes are still checked as always.</p>
+    <h3>Chat first</h3>
+    <p>Chat messages skip ahead of queued blocks at both ends, so a slow download limit never holds a
+      message back behind seconds of data.</p>
+    <h3>On the wire</h3>
+    <p>Each side offers the protocol in its extension handshake:</p>
+<pre><code>"fasT": { "v": 2, "zstd": 1, "zs": 20, "chat": 1 }</code></pre>
+    <p>Blocks between fasT peers then travel as fasT messages instead of plain <code>piece</code> messages:</p>
+<pre><code>[1] [codec] [index: u32] [begin: u32] [raw length: u32] [xxh3: u64] [body]
+codec 0 = as is, 1 = zstd (this block alone), 2 = zstd (the connection's stream)
+chat: [16] [bencoded message]</code></pre>
+    <p>Version 1 fasT peers get blocks compressed one at a time; plain BitTorrent clients get plain
+      BitTorrent. Statistics shows how much compression kept off the wire and how many blocks were
+      hash-checked.</p>
+
+    <h2 id="peers">Peer country and network</h2>
+    <p>The Peers tab shows each peer's country (with its flag) and the network it's on, usually its
+      internet provider. The data comes from DB-IP's free databases (IP data by
+      <a href="https://db-ip.com">DB-IP</a>, CC BY 4.0), which fasT downloads about once a month (about
+      10 MB). Lookups happen on your computer; peer addresses are never sent anywhere. Turn it off in
+      Preferences, Network, and nothing is downloaded.</p>
+
+    <h2 id="cli">Command line</h2>
+    <p>On Windows, use <code>fast-cli</code> in place of <code>fast</code>.</p>
+<pre><code>fast [TORRENT|MAGNET]...       open the window, adding any torrents given
+fast --background              start with the window closed
+fast get &lt;TORRENT|MAGNET|FOLDER&gt;... [-o DIR] [--seed] [--max-active N] [--port N]
+         [--no-dht] [--no-portmap] [--peer IP:PORT] [--down-kib N] [--up-kib N]
+         [--min-free-mib N] [--encryption prefer|require|off]
+                               download without the window, printing progress
+fast create &lt;PATH&gt; [-t TRACKER]... [-o FILE] [--private] [--piece-kib N] [--comment TEXT]
+                               make a .torrent from a file or folder (prints the magnet link too)
+fast info &lt;FILE.torrent&gt;       show what's inside a .torrent
+fast speedtest [SECONDS]       measure your connection with speed.cloudflare.com
+fast tui [TORRENT|MAGNET]...   the terminal version
+fast portmap-test [PORT]       check that your router opens a port (NAT-PMP / UPnP)</code></pre>
+    <p><code>fast get</code> exits when everything is done, unless you pass <code>--seed</code>. Without a
+      display (over SSH, for example) plain <code>fast</code> starts the terminal version.</p>
+
+    <h2 id="tui">Terminal version</h2>
+    <table>
+      <tr><th>key</th><th>does</th></tr>
+      <tr><td><code>a</code></td><td>add a .torrent, magnet link, info hash, several magnets at once, or a folder of .torrent files</td></tr>
+      <tr><td><code>p</code> / space</td><td>pause or resume; <code>P</code> pauses or resumes everything</td></tr>
+      <tr><td><code>d</code> / <code>D</code></td><td>remove from the list / remove and delete the files</td></tr>
+      <tr><td><code>r</code></td><td>recheck the data on disk</td></tr>
+      <tr><td><code>+</code> / <code>-</code></td><td>move up or down in the download queue</td></tr>
+      <tr><td><code>F</code></td><td>force start: run now, ignoring the queue</td></tr>
+      <tr><td><code>S</code></td><td>download in order, start to end</td></tr>
+      <tr><td><code>l</code></td><td>speed limits</td></tr>
+      <tr><td><code>/</code> and <code>v</code></td><td>search by name, cycle the filter; esc shows all</td></tr>
+      <tr><td>tab, <code>1</code>-<code>4</code></td><td>General, Peers, Files, Trackers</td></tr>
+      <tr><td>enter / <code>f</code></td><td>pick which files to download (space toggles)</td></tr>
+      <tr><td><code>m</code></td><td>show the magnet link</td></tr>
+      <tr><td><code>?</code></td><td>help</td></tr>
+    </table>
+
+    <h2 id="settings">Settings</h2>
+    <table>
+      <tr><th></th><th>Linux</th><th>Windows</th></tr>
+      <tr><td>settings</td><td><code>~/.config/fast/config</code></td><td><code>%APPDATA%\fast\config</code></td></tr>
+      <tr><td>saved torrents</td><td><code>~/.local/share/fast</code></td><td><code>%LOCALAPPDATA%\fast</code></td></tr>
+    </table>
+    <p>The settings file is plain <code>key = value</code> lines, created on first run with every setting
+      explained in comments, and also written by Preferences. The keys: <code>port</code>,
+      <code>download_dir</code>, connection limits, <code>max_active_downloads</code>, speed limits,
+      <code>encryption</code>, <code>seed_ratio</code>, <code>min_free_mib</code>, <code>notify</code>,
+      <code>preset</code>, <code>line_down_mbit</code>, <code>line_up_mbit</code>, <code>alt_limits</code>,
+      <code>alt_down_limit_kib</code>, <code>alt_up_limit_kib</code>, <code>alt_schedule</code>,
+      <code>completed_dir</code>, <code>watch_dir</code>, <code>background</code>, <code>peer_info</code>,
+      <code>utp</code>, <code>chat</code>, <code>chat_name</code>, <code>chat_about</code>.</p>
+
+    <h2 id="security">Security</h2>
+    <p>Everything a peer, tracker or torrent sends is treated as hostile.</p>
+    <ul>
+      <li>Every message, metadata download, compressed block, web reply and uTP buffer has a size limit.
+        File names from torrents can't leave the download folder, and never become programs or links.</li>
+      <li>Torrents can't aim fasT at your home network: web seeds there are refused, trackers there must be
+        a plain <code>…/announce</code> address, and no redirect leads from the internet onto it.</li>
+      <li>At most 8 unfinished connections per address and 128 in all. DHT questions are rate limited per
+        address, so fasT can't be used to flood someone else.</li>
+      <li>Chat: nothing arrives before you accept, messages are plain text, and requests are limited.</li>
+      <li>fasT's data folder and its local control channel are yours alone: only your own programs can
+        hand fasT links.</li>
+    </ul>
+    <p>Found a problem? <a href="https://github.com/codeminute-the-dev/fast/issues">Open an issue on GitHub</a>.</p>
+
+    <h2 id="faq">Questions</h2>
+    <h3>Does fasT work with other BitTorrent clients?</h3>
+    <p>Yes. With other clients fasT speaks standard BitTorrent, including encryption, DHT, peer exchange and
+      uTP. The extras (compression, per-block hashes, chat) only switch on between two fasT users.</p>
+    <h3>What is DHT?</h3>
+    <p>The Distributed Hash Table is how BitTorrent finds people without a central server. Millions of
+      clients each keep a small part of a shared phone book: "these addresses have torrent X". To find
+      peers, fasT asks a few clients, which point it to others closer to the answer, and in a handful of
+      hops it gets a list. That's why a magnet link works with no tracker at all. Private torrents never
+      use it.</p>
+    <h3>Is the compression worth it?</h3>
+    <p>When it can help, a lot: software, games, text, raw audio and disk images can shrink by half or more,
+      and a slow upload moves two to five times as much. When it can't (video, music, zips), fasT notices
+      within three blocks and stops trying, so it costs almost nothing.</p>
+    <h3>Why don't I see the F flag?</h3>
+    <p>The other side isn't running fasT. Most peers out there use other clients; the F flag shows up when
+      you share with other fasT users.</p>
+    <h3>Where are my downloads?</h3>
+    <p>In your Downloads folder, unless you picked another one in Preferences. Right-click a torrent and
+      choose Open Folder.</p>
+    <h3>Does fasT phone home?</h3>
+    <p>No. Besides BitTorrent itself (trackers, the DHT and peers), fasT only contacts DB-IP about once a
+      month for the country database (unless you turn that off), speed.cloudflare.com when you press
+      Measure, and your router to open a port.</p>
+
+    <h2 id="build">Building from source</h2>
+    <p>fasT is written in Rust. On Linux you need Rust, and the GTK 4 and libadwaita development files
+      (<code>libgtk-4-dev</code> and <code>libadwaita-1-dev</code> on Debian and Ubuntu).</p>
+<pre><code>git clone https://github.com/codeminute-the-dev/fast
+cd fast
+cargo build --release
+./target/release/fast</code></pre>
+    <p>The Windows build is cross-compiled from Linux: <code>packaging/windows/fetch-gtk.py</code> fetches
+      GTK and libadwaita from MSYS2, and <code>packaging/dist.sh</code> builds both downloads. See the
+      <a href="https://github.com/codeminute-the-dev/fast#readme">README</a> for details.</p>
+  </article>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>fasT is made by <b>codeminute</b>.</span>
+    <span>Free software under the GPL-3.0.</span>
+    <span class="right">
+      <a href="./">Home</a>
+      <a href="https://github.com/codeminute-the-dev/fast">GitHub</a>
+      <a href="https://github.com/codeminute-the-dev/fast/issues">Report a problem</a>
+    </span>
+  </div>
+</footer>
+</body>
+</html>

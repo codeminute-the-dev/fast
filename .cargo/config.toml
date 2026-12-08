@@ -1,0 +1,11 @@
+# GTK4/libadwaita build files (pkg-config + link names) live in build-deps/,
+# pointing at the system's runtime libraries. Not needed once the distro
+# packages libgtk-4-dev and libadwaita-1-dev are installed.
+[env]
+PKG_CONFIG_PATH = { value = "build-deps/pkgconfig", relative = true }
+
+# Windows build (cross from Linux): mingw-w64 links; GTK and libadwaita come
+# from MSYS2's ucrt64 packages unpacked in build-deps/win/sysroot by
+# packaging/windows/fetch-gtk.py. packaging/dist.sh builds and packs both.
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
