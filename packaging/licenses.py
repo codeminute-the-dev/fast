@@ -9,7 +9,7 @@ import json, os, shutil, subprocess, sys
 out, target = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
 
-meta = json.loads(subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1', '--filter-platform', target],
+meta = json.loads(subprocess.run(['cargo', 'metadata', '--locked', '--format-version', '1', '--filter-platform', target],
                                  capture_output=True, text=True, check=True).stdout)
 pkgs = {p['id']: p for p in meta['packages']}
 nodes = {n['id']: n for n in meta['resolve']['nodes']}

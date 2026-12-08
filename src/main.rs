@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const HELP: &str = "\
-fasT: a BitTorrent client, made by codeminute
+fasT: smart, fast and secure BitTorrent, made by codeminute
 
 USAGE
   fast [TORRENT|MAGNET]...      open the app (adding any torrents given)

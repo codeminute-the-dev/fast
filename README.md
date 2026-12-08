@@ -1,9 +1,20 @@
-# fasT
+# fasT: smart, fast and secure BitTorrent
 
 Made by codeminute. Website and downloads: https://fast.codeminute.dev
 
-A BitTorrent client for the Linux and Windows desktop. The protocol is written from scratch in Rust;
-the window is GTK4 + libadwaita, and there is a terminal version too.
+A free BitTorrent client for the Linux and Windows desktop, written from scratch in Rust: a GTK4 +
+libadwaita window, a terminal version and a command line in one program.
+
+- **Smart**: an Automatic speed preset that puts your download first, compression that gives up
+  within three blocks on data that won't shrink, download-in-order, and a stop before the disk fills.
+- **Fast**: between fasT users, zstd-compressed transfers (40 MB of text through a 2 MB/s upload in
+  4.5 s instead of 22.5 s); seeding 150 torrents idles at about 0.2% of one CPU core.
+- **Secure**: a 64-bit hash on every block between fasT users, size limits on everything peers and
+  trackers send, no reaching into your home network, chat only after you accept, and no telemetry.
+
+Downloads are built by GitHub Actions from this repository with signed build provenance; see
+[Is fasT legit?](https://fast.codeminute.dev/verify.html) for how to check one, and
+[SECURITY.md](SECURITY.md) to report a problem.
 
 ## Build and run
 

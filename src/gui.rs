@@ -1613,7 +1613,7 @@ impl Ui {
                 .application_name("fasT")
                 .application_icon(APP_ID)
                 .version(env!("CARGO_PKG_VERSION"))
-                .comments("A BitTorrent client with its protocol written from scratch in Rust.")
+                .comments("Smart, fast and secure BitTorrent, written from scratch in Rust.")
                 .developer_name("codeminute")
                 .developers(vec!["codeminute"])
                 .copyright("© 2026 codeminute")

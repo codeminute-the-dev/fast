@@ -13,14 +13,16 @@ OUT=${1:-$HOME/Desktop/fasT}
 VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 W=$ROOT/build-deps/win
 SYS=$W/sysroot/ucrt64
+# Here everything is already downloaded; CI sets CARGO_NET=--locked.
+NET=${CARGO_NET:---offline}
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
 echo "Building for Linux..."
 env -u PKG_CONFIG_ALLOW_CROSS -u PKG_CONFIG_SYSROOT_DIR -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_PATH \
-    cargo build --release --offline --quiet
+    cargo build --release $NET --quiet
 echo "Building for Windows..."
-( . packaging/windows/env.sh; cargo build --release --offline --quiet --target x86_64-pc-windows-gnu )
+( . packaging/windows/env.sh; cargo build --release $NET --quiet --target x86_64-pc-windows-gnu )
 
 echo "Packing Linux..."
 L=$STAGE/fasT-$VER-linux-x86_64

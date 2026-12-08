@@ -2,7 +2,7 @@
 Type=Application
 Name=fasT
 GenericName=BitTorrent Client
-Comment=Download and share files with BitTorrent
+Comment=Smart, fast and secure BitTorrent client
 Exec=fast open %U
 Icon=app.fast.Fast
 Terminal=false
