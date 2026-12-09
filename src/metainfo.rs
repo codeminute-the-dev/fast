@@ -260,6 +260,8 @@ impl Magnet {
 
 fn parse_btih(s: &str) -> Result<Hash> {
     let bytes = match s.len() {
+        // Byte slicing below needs plain ASCII (a link can hold anything).
+        40 if !s.bytes().all(|c| c.is_ascii_hexdigit()) => bail!("bad hex info hash"),
         40 => (0..40)
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16))
@@ -464,6 +466,17 @@ mod tests {
         assert_eq!(m.trackers, vec!["udp://explodie.org:6969"]);
         let b32 = Magnet::parse("magnet:?xt=urn:btih:ZHQVOY7XELZD5GFCTXWN7LRUDOMNKMCW").unwrap();
         assert_eq!(b32.info_hash, m.info_hash);
+    }
+
+    #[test]
+    fn odd_magnet_hashes_are_errors_not_crashes() {
+        // 40 bytes, but "é" straddles a two-byte boundary.
+        let h = format!("a{}{}", "é", "0".repeat(37));
+        assert_eq!(h.len(), 40);
+        assert!(Magnet::parse(&format!("magnet:?xt=urn:btih:{h}")).is_err());
+        assert!(Magnet::parse(&format!("magnet:?xt=urn:btih:a%C3%A9{}", "0".repeat(37))).is_err());
+        // A sign is not a hex digit.
+        assert!(Magnet::parse(&format!("magnet:?xt=urn:btih:+f{}", "0".repeat(38))).is_err());
     }
 
     #[test]
