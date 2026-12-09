@@ -95,7 +95,8 @@ impl Info {
                 }
                 let pad = f.str("attr").is_some_and(|a| a.contains('p'));
                 files.push(FileEntry { path, length, offset, pad });
-                offset += length;
+                // Huge lengths must not wrap around to a small total.
+                offset = offset.checked_add(length).ok_or_else(|| anyhow!("file sizes add up to more than any disk holds"))?;
             }
             if files.is_empty() {
                 bail!("torrent has an empty file list");
@@ -488,6 +489,18 @@ mod tests {
         assert_eq!(windows_safe("a:b?.mkv".into()), "a_b_.mkv");
         assert_eq!(windows_safe("name. . ".into()), "name");
         assert_eq!(windows_safe("...".into()), "_");
+    }
+
+    #[test]
+    fn file_sizes_that_wrap_around_are_refused() {
+        let file = |len: i64| dict().put("length", len).put("path", vec![Value::from("f")]).build();
+        let info = dict()
+            .put("name", "x")
+            .put("piece length", 16384i64)
+            .put("pieces", vec![0u8; 20])
+            .put("files", vec![file(i64::MAX), file(i64::MAX), file(16386)])
+            .build();
+        assert!(Info::parse(&bencode::encode(&info)).is_err());
     }
 
     #[test]
