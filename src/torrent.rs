@@ -932,7 +932,7 @@ pub fn spawn(source: Source0, save_dir: PathBuf, shared: Arc<Shared>, resume: Op
             .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
             // A torrent from the internet doesn't get to make us fetch pages
             // from devices on the local network.
-            .filter(|u| !crate::tracker::is_local_host(crate::tracker::url_host(u)))
+            .filter(|u| !crate::tracker::is_local_host(&crate::tracker::url_host(u)))
             .map(|url| WebSeed {
                 url,
                 busy: false,

@@ -54,15 +54,20 @@ pub async fn body_capped(mut resp: reqwest::Response, max: usize) -> std::result
     Ok(out)
 }
 
-/// The host part of a URL, without brackets around an IPv6 address.
-pub fn url_host(url: &str) -> &str {
+/// The host part of a URL, without brackets around an IPv6 address. Read
+/// the way the HTTP client reads it: "http://127.1/" and "http://0x7f.0.0.1/"
+/// both go to 127.0.0.1.
+pub fn url_host(url: &str) -> String {
+    if let Some(h) = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)) {
+        return h.trim_start_matches('[').trim_end_matches(']').to_string();
+    }
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let hostport = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
     if let Some(v6) = hostport.strip_prefix('[') {
-        return v6.split(']').next().unwrap_or("");
+        return v6.split(']').next().unwrap_or("").to_string();
     }
-    hostport.split(':').next().unwrap_or("")
+    hostport.split(':').next().unwrap_or("").to_string()
 }
 
 /// True for hosts on this computer or the local network: loopback, private
@@ -96,8 +101,9 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
         if attempt.previous().len() >= 5 {
             return attempt.error("too many redirects");
         }
-        let to_local = attempt.url().host_str().is_some_and(is_local_host);
-        let from_local = attempt.previous().first().and_then(|u| u.host_str()).is_some_and(is_local_host);
+        let local = |u: &reqwest::Url| is_local_host(&url_host(u.as_str()));
+        let to_local = local(attempt.url());
+        let from_local = attempt.previous().first().is_some_and(local);
         if to_local && !from_local {
             attempt.error("redirect onto the local network refused")
         } else {
@@ -110,7 +116,7 @@ pub fn redirect_policy() -> reqwest::redirect::Policy {
 /// the local network in the usual way: a path ending in /announce. That keeps
 /// local trackers working and stops crafted links to other local pages.
 pub fn tracker_allowed(url: &str) -> bool {
-    if !(url.starts_with("http://") || url.starts_with("https://")) || !is_local_host(url_host(url)) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) || !is_local_host(&url_host(url)) {
         return true;
     }
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or("");
@@ -329,5 +335,10 @@ mod tests {
         assert!(!tracker_allowed("http://192.168.1.1/announce?reboot=1"));
         assert!(!tracker_allowed("http://router/cgi-bin/announce/../reset"));
         assert!(tracker_allowed("udp://192.168.1.1:6969/announce"));
+        // Short and hex ways to write a local address are still local.
+        for u in ["http://127.1:8080/apply.cgi", "http://0x7f.0.0.1/x", "http://192.168.1/apply.cgi", "http://0xc0a80101/x", "http://[::ffff:192.168.1.1]/x"] {
+            assert!(!tracker_allowed(u), "{u} reaches the local network");
+            assert!(is_local_host(&url_host(u)), "{u} is local");
+        }
     }
 }
