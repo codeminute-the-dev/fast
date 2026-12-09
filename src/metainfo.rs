@@ -155,7 +155,7 @@ fn windows_safe(name: String) -> String {
     let stem = t.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
+            && stem.chars().count() == 4
             && matches!(stem.chars().nth(3), Some('0'..='9' | '¹' | '²' | '³')));
     if reserved {
         t.insert(0, '_');
@@ -485,6 +485,8 @@ mod tests {
         assert_eq!(windows_safe("CON".into()), "_CON");
         assert_eq!(windows_safe("nul.txt".into()), "_nul.txt");
         assert_eq!(windows_safe("com1".into()), "_com1");
+        assert_eq!(windows_safe("COM¹".into()), "_COM¹");
+        assert_eq!(windows_safe("lpt³.txt".into()), "_lpt³.txt");
         assert_eq!(windows_safe("console.txt".into()), "console.txt");
         assert_eq!(windows_safe("a:b?.mkv".into()), "a_b_.mkv");
         assert_eq!(windows_safe("name. . ".into()), "name");
