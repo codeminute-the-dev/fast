@@ -30,6 +30,11 @@ const MAX_WEB_SEEDS_BUSY: usize = 8;
 /// Bytes per web seed request: consecutive pieces fetched in one HTTP range.
 const WEB_SEED_RUN: u64 = 4 << 20;
 const METADATA_PIECE: usize = 16 * 1024;
+/// Requests we take from one connection ("reqq" in our extension handshake).
+const REQQ: usize = 500;
+/// Most block bytes one connection may have waiting to go out: its REQQ
+/// requests at the usual block size.
+const MAX_UNSENT: usize = REQQ * BLOCK as usize;
 /// PEX flag: the peer supports uTP.
 const PEX_UTP: u8 = 0x04;
 
@@ -464,6 +469,9 @@ struct Peer {
     downloaded: u64,
     uploaded: u64,
     pending_reads: usize,
+    /// Bytes of blocks they asked for that are read or being read but not
+    /// written to the socket yet (shared with the connection's writer).
+    backlog: Arc<AtomicUsize>,
     ut_metadata: Option<u8>,
     ut_pex: Option<u8>,
     /// Their id for the fasT protocol extension: a fellow fasT client.
@@ -1456,6 +1464,7 @@ impl Torrent {
                 p.pending_reads = p.pending_reads.saturating_sub(1);
                 let Some(data) = data else { return };
                 if p.am_choking {
+                    p.backlog.fetch_sub(data.len(), Ordering::Relaxed);
                     return;
                 }
                 let n = data.len();
@@ -1668,7 +1677,7 @@ impl Torrent {
 
     fn on_peer_event(&mut self, k: PeerKey, ev: PeerEvent) {
         match ev {
-            PeerEvent::Connected { handshake, tx, encrypted, utp } => {
+            PeerEvent::Connected { handshake, tx, encrypted, utp, backlog } => {
                 let Some((addr, incoming, mut slot)) = self.connecting.remove(&k) else { return };
                 self.lane_dials.remove(&k);
                 slot.established();
@@ -1726,6 +1735,7 @@ impl Torrent {
                     downloaded: 0,
                     uploaded: 0,
                     pending_reads: 0,
+                    backlog,
                     ut_metadata: None,
                     ut_pex: None,
                     fast: None,
@@ -1754,7 +1764,7 @@ impl Torrent {
                         .put(fastproto::NAME, fastproto::offer(self.shared.chat_offered()))
                         .put("v", concat!("fasT ", env!("CARGO_PKG_VERSION")))
                         .put("p", self.shared.listen_port)
-                        .put("reqq", 500i64);
+                        .put("reqq", REQQ);
                     if let Some(info) = &self.info {
                         hs = hs.put("metadata_size", info.raw.len());
                     }
@@ -1946,13 +1956,21 @@ impl Torrent {
             || length > 128 * 1024
             || begin as u64 + length as u64 > self.picker.piece_size(index) as u64
             || p.pending_reads >= 256
+            // More than the requests we said we take (reqq): a peer that
+            // asks and never reads would otherwise fill our memory.
+            || p.backlog.load(Ordering::Relaxed) + length as usize > MAX_UNSENT
         {
             return;
         }
         p.pending_reads += 1;
+        p.backlog.fetch_add(length as usize, Ordering::Relaxed);
+        let backlog = p.backlog.clone();
         let tx = self.inbox.clone();
         tokio::task::spawn_blocking(move || {
             let data = storage.read(index as usize, begin, length as usize).ok();
+            if data.is_none() {
+                backlog.fetch_sub(length as usize, Ordering::Relaxed);
+            }
             let _ = tx.send(TorrentMsg::BlockRead { key: k, index, begin, data });
         });
     }

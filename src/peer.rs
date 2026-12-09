@@ -9,7 +9,7 @@ use crate::wire::{HANDSHAKE_LEN, Handshake, Message, read_message};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::TcpStream;
@@ -19,7 +19,9 @@ pub type PeerKey = u64;
 
 #[derive(Debug)]
 pub enum PeerEvent {
-    Connected { handshake: Handshake, tx: mpsc::UnboundedSender<Message>, encrypted: bool, utp: bool },
+    /// `backlog`: bytes of blocks handed to `tx` that are not written to the
+    /// socket yet (the torrent adds, the writer takes off).
+    Connected { handshake: Handshake, tx: mpsc::UnboundedSender<Message>, encrypted: bool, utp: bool, backlog: Arc<AtomicUsize> },
     Msg(Message),
     /// The connection ended; `connected` is false when it never got past
     /// the handshake.
@@ -203,7 +205,9 @@ async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limi
     let utp = conn.is_utp();
     let (rd, wr) = conn.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
-    if inbox.send((key, PeerEvent::Connected { handshake: theirs, tx, encrypted, utp })).is_err() {
+    let backlog = Arc::new(AtomicUsize::new(0));
+    let unsent = backlog.clone();
+    if inbox.send((key, PeerEvent::Connected { handshake: theirs, tx, encrypted, utp, backlog })).is_err() {
         return;
     }
 
@@ -236,6 +240,7 @@ async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limi
             let i = queue.iter().position(is_chat).unwrap_or(0);
             let msg = queue.remove(i).unwrap();
             let urgent = is_chat(&msg);
+            let block = if let Message::Piece { data, .. } = &msg { data.len() } else { 0 };
             // To a fasT peer a block goes in a fasT frame: hashed, and
             // compressed when that helps.
             let msg = match (msg, their_caps.ext()) {
@@ -255,6 +260,9 @@ async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limi
             msg.encode(&mut buf);
             if w.write_all(&buf).await.is_err() {
                 break;
+            }
+            if block > 0 {
+                unsent.fetch_sub(block, Ordering::Relaxed);
             }
             if (urgent || (queue.is_empty() && rx.is_empty())) && w.flush().await.is_err() {
                 break;
