@@ -2984,9 +2984,10 @@ impl Torrent {
             down_rate: self.down.rate,
             up_rate: self.up.rate,
             peers: self.peers.values().filter(|p| !p.lane).count(),
-            seeds: self.peers.values().filter(|p| p.has.all()).count(),
-            incoming: self.peers.values().filter(|p| p.incoming).count(),
-            connecting: self.connecting.len(),
+            // People, like `peers`: a fasT peer's extra lanes don't count again.
+            seeds: self.peers.values().filter(|p| !p.lane && p.has.all()).count(),
+            incoming: self.peers.values().filter(|p| p.incoming).map(|p| p.id).collect::<HashSet<_>>().len(),
+            connecting: self.connecting.len().saturating_sub(self.lane_dials.len()),
             known_peers: self.candidates.len(),
             save_dir: self.save_dir.clone(),
             added: self.added,
