@@ -50,15 +50,15 @@
 
   <article class="doc">
     <h1>Is fasT legit?</h1>
-    <p class="intro">Yes, and you don't have to take anyone's word for it. Everything on this page can be checked by
-      anyone, in a few minutes, without trusting codeminute.</p>
+    <p class="intro">Yes, and you don't have to take my word for it. You can check everything on this page yourself,
+      in a few minutes, without trusting me.</p>
 
     <h2 id="short">The short answer</h2>
     <ul class="checks">
       <li><b>Open source.</b> Every line of fasT is public on
         <a href="https://github.com/codeminute-the-dev/fast">GitHub</a> under the GNU GPL, version 3 or later.</li>
-      <li><b>Built in public.</b> The downloads are built by GitHub Actions from that source, not on anyone's
-        computer, and GitHub signs a record of exactly which code made each file.</li>
+      <li><b>Built in public.</b> GitHub Actions builds the downloads from that source, not my computer, and GitHub
+        signs a record of exactly which code made each file.</li>
       <li><b>Checkable.</b> Every file has a published SHA-256 checksum.</li>
       <li><b>No ads, no accounts, no telemetry.</b> The <a href="#network">full list</a> of what fasT talks to is
         below, and it's short.</li>
@@ -67,23 +67,23 @@
     </ul>
 
     <h2 id="source">1. The source is public</h2>
-    <p>fasT is about 17,000 lines of Rust, all at
+    <p>I wrote fasT in about 17,000 lines of Rust, all at
       <a href="https://github.com/codeminute-the-dev/fast">github.com/codeminute-the-dev/fast</a>. The BitTorrent
-      protocol, uTP, the DHT, encryption and the fasT protocol are written in that repository, not pulled in as a
-      closed library. The libraries it does use are well-known open source projects: GTK 4 and libadwaita for the
+      protocol, uTP, the DHT, encryption and the fasT protocol are my own code in that repository, not pulled in as
+      a closed library. The libraries it does use are well-known open source projects: GTK 4 and libadwaita for the
       window, tokio for networking, zstd for compression, rustls for the few HTTPS requests it makes, and
       ratatui for the terminal version. They're all listed in
       <a href="https://github.com/codeminute-the-dev/fast/blob/main/Cargo.toml">Cargo.toml</a>.</p>
 
     <h2 id="built">2. The downloads are built by GitHub</h2>
-    <p>Each release is built by a public workflow,
+    <p>I don't build releases on my own computer. Each one is built by a public workflow,
       <a href="https://github.com/codeminute-the-dev/fast/blob/main/.github/workflows/release.yml">release.yml</a>,
       on GitHub's own servers. It checks out the release's source, runs the tests, builds both downloads and
       attaches them to the release. Every run, with its full log, is on the
       <a href="https://github.com/codeminute-the-dev/fast/actions/workflows/release.yml">Actions page</a>.</p>
     <p>At the end, GitHub signs a <b>build provenance attestation</b> for each file: a statement that this exact
       file (identified by its SHA-256) was built by that workflow, from that commit, of this repository. Nobody,
-      including codeminute, can make a valid one for a file GitHub didn't build. You can see them on the
+      including me, can make a valid one for a file GitHub didn't build. You can see them on the
       repository's <a href="https://github.com/codeminute-the-dev/fast/attestations">attestations page</a>, or check
       a file you downloaded with the <a href="https://cli.github.com">GitHub CLI</a> (version 2.49 or newer):</p>
 <pre><code>gh attestation verify fasT-0.1.1-windows-x64.zip --repo codeminute-the-dev/fast</code></pre>
@@ -116,7 +116,7 @@
 
     <h2 id="windows">Why Windows says "unknown publisher"</h2>
     <p>Windows SmartScreen warns about any program that isn't signed with a paid code-signing certificate, or that
-      not many people have downloaded yet. fasT is new and not signed yet, so you'll see "Windows protected your
+      not many people have downloaded yet. fasT is new and I haven't signed it yet, so you'll see "Windows protected your
       PC". Click <b>More info</b>, then <b>Run anyway</b>.</p>
     <p>A signature would tell you who published a program, but not what it does. The checks above tell you both:
       the attestation proves the file came from this public source, and the source shows what it does.</p>
@@ -124,7 +124,7 @@
       BitTorrent client, fasT needs other people to be able to connect to it.</p>
 
     <h2 id="network">What fasT connects to</h2>
-    <p>Here's everything. There are no update checks, ads, analytics or crash reports.</p>
+    <p>Here's everything. I don't collect anything: there are no update checks, ads, analytics or crash reports.</p>
     <table>
       <tr><th>What</th><th>When and why</th></tr>
       <tr><td>Peers and trackers</td><td>For the torrents you add. That's BitTorrent: the people sharing the
@@ -173,9 +173,9 @@
       the attestation and checksum above are the stronger proof: they tie your file to the public source.</p>
 
     <h2 id="report">Report a problem</h2>
-    <p>Found a security problem? Please report it privately on GitHub:
+    <p>Found a security problem? Please tell me privately on GitHub:
       <a href="https://github.com/codeminute-the-dev/fast/security/advisories/new">report a vulnerability</a>.
-      For anything else, <a href="https://github.com/codeminute-the-dev/fast/issues">open an issue</a>. The
+      For anything else, <a href="https://github.com/codeminute-the-dev/fast/issues">open an issue</a> and I'll take a look. The
       <a href="https://github.com/codeminute-the-dev/fast/blob/main/SECURITY.md">security policy</a> has the details,
       and the guide lists <a href="guide.html#security">what fasT guards against</a>.</p>
     <div class="note ok"><p>Prefer to trust nobody? <a href="guide.html#build">Build fasT from source</a>: it takes
