@@ -474,8 +474,10 @@ impl Config {
     pub fn load() -> Config {
         let mut c = Config { state_dir: Some(data_dir()), ..Default::default() };
         let path = config_path();
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
+        let text = match std::fs::read(&path) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            // Can't read it right now: run on defaults, but don't overwrite it.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return c,
             Err(_) => {
                 // First run: pick a random port, like most clients do.
                 use rand::Rng;
@@ -623,7 +625,12 @@ impl Config {
 /// Change some settings in the config file, keeping the rest as it is.
 pub fn save_keys(pairs: &[(&str, String)]) {
     let path = config_path();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = match std::fs::read(&path) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // Writing now would drop every other setting.
+        Err(_) => return,
+    };
     let mut out = vec![];
     let mut saw = vec![false; pairs.len()];
     for line in text.lines() {
@@ -641,7 +648,9 @@ pub fn save_keys(pairs: &[(&str, String)]) {
             out.push(format!("{k} = {v}"));
         }
     }
-    let _ = std::fs::write(&path, out.join("\n") + "\n");
+    // A new file renamed over the old one: a full disk leaves the old
+    // settings as they were instead of an empty file.
+    let _ = write_atomic(&path, (out.join("\n") + "\n").as_bytes());
 }
 
 /// If the app is already open, hand it these torrents and return its replies.
