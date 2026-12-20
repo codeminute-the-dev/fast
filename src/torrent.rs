@@ -14,7 +14,7 @@ use crate::upload::Out;
 use crate::wire::{Bitfield, Handshake, Message};
 use rand::Rng;
 use rand::seq::SliceRandom;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -573,10 +573,54 @@ struct TrackerSt {
 
 struct Partial {
     size: u32,
+    /// Per block: how many requests are out for it (0, 1, 2), or RECEIVED.
     blocks: Vec<u8>,
     data: Vec<u8>,
     received: usize,
     contributors: HashSet<IpAddr>,
+    /// Blocks nobody has asked for yet, and where to start looking for one
+    /// (every block before `next_free` is asked for or in).
+    free: usize,
+    next_free: usize,
+}
+
+impl Partial {
+    /// A piece just started, every block at `state` (0: free, 1: asked for).
+    fn new(size: u32, state: u8) -> Self {
+        let n = size.div_ceil(BLOCK) as usize;
+        Partial {
+            size,
+            blocks: vec![state; n],
+            data: vec![0u8; size as usize],
+            received: 0,
+            contributors: HashSet::new(),
+            free: if state == 0 { n } else { 0 },
+            next_free: if state == 0 { 0 } else { n },
+        }
+    }
+
+    /// Change a block's state, keeping the free count right.
+    fn set(&mut self, j: usize, v: u8) {
+        let old = self.blocks[j];
+        if old == 0 && v != 0 {
+            self.free -= 1;
+        } else if old != 0 && v == 0 {
+            self.free += 1;
+            self.next_free = self.next_free.min(j);
+        }
+        self.blocks[j] = v;
+    }
+
+    /// The first block nobody has asked for.
+    fn first_free(&mut self) -> Option<usize> {
+        if self.free == 0 {
+            return None;
+        }
+        while self.blocks[self.next_free] != 0 {
+            self.next_free += 1;
+        }
+        Some(self.next_free)
+    }
 }
 
 #[derive(Default)]
@@ -589,6 +633,15 @@ struct Picker {
     availability: Vec<u16>,
     partial: BTreeMap<u32, Partial>,
     verifying: HashSet<u32>,
+    /// Pieces in `partial` or `verifying`: not to be started again.
+    started: Bitfield,
+    /// Partial pieces that still have blocks nobody asked for. It may hold
+    /// stale entries; `pick` drops them as it meets them.
+    open: BTreeSet<u32>,
+    /// No piece that could be started is rarer than this (counting only
+    /// pieces someone has); 0 = not known. Lets the rarest-first scan stop
+    /// at the first piece this rare instead of reading every piece.
+    rarest: u16,
     /// Lowest piece first instead of rarest first.
     sequential: bool,
 }
@@ -604,18 +657,79 @@ impl Picker {
         (i, begin, BLOCK.min(size - begin))
     }
 
+    /// A piece may now be rarer than `rarest` says: keep the bound true.
+    fn rarity_changed(&mut self, i: usize) {
+        let a = self.availability[i];
+        if a > 0 && a < self.rarest {
+            self.rarest = a;
+        }
+    }
+
+    fn avail_add(&mut self, i: usize) {
+        self.availability[i] = self.availability[i].saturating_add(1);
+        self.rarity_changed(i);
+    }
+
+    fn avail_sub(&mut self, i: usize) {
+        self.availability[i] = self.availability[i].saturating_sub(1);
+        self.rarity_changed(i);
+    }
+
+    fn add_partial(&mut self, i: u32, part: Partial) {
+        self.started.set(i as usize);
+        if part.free > 0 {
+            self.open.insert(i);
+        }
+        self.partial.insert(i, part);
+    }
+
+    /// Take a piece out of `partial`. It stays started: it goes on to be
+    /// verified, or the caller gives it up with `unstart`.
+    fn take_partial(&mut self, i: u32) -> Option<Partial> {
+        self.open.remove(&i);
+        self.partial.remove(&i)
+    }
+
+    /// The piece may be started again.
+    fn unstart(&mut self, i: u32) {
+        if !self.partial.contains_key(&i) && !self.verifying.contains(&i) {
+            self.started.clear(i as usize);
+            self.rarity_changed(i as usize);
+        }
+    }
+
+    /// Forget every piece in progress (the ones being verified stay).
+    fn clear_partials(&mut self) {
+        let keys: Vec<u32> = self.partial.keys().copied().collect();
+        self.partial.clear();
+        self.open.clear();
+        for i in keys {
+            self.unstart(i);
+        }
+    }
+
     fn pick(&mut self, has: &Bitfield, mine: &HashSet<(u32, u32)>, endgame: bool) -> Option<(u32, u32, u32)> {
         // 1. Finish pieces already started.
         let mut found = None;
-        for (&i, p) in self.partial.iter_mut() {
+        let mut stale = vec![];
+        for &i in &self.open {
+            let Some(p) = self.partial.get_mut(&i).filter(|p| p.free > 0) else {
+                stale.push(i);
+                continue;
+            };
             if !has.get(i as usize) || !self.need.get(i as usize) {
                 continue;
             }
-            if let Some(j) = p.blocks.iter().position(|&b| b == 0) {
-                p.blocks[j] = 1;
-                found = Some((i, j, p.size));
-                break;
+            let j = p.first_free().unwrap();
+            p.set(j, 1);
+            if p.free == 0 {
+                stale.push(i);
             }
+            found = Some((i, j, p.size));
+            break;
+        }
+        for i in stale {
+            self.open.remove(&i);
         }
         if let Some((i, j, size)) = found {
             return Some(self.block(i, j, size));
@@ -624,13 +738,9 @@ impl Picker {
         if let Some(i) = self.choose_new(Some(has)) {
             let i = i as u32;
             let size = self.piece_size(i);
-            let nblocks = size.div_ceil(BLOCK) as usize;
-            let mut blocks = vec![0u8; nblocks];
-            blocks[0] = 1;
-            self.partial.insert(
-                i,
-                Partial { size, blocks, data: vec![0u8; size as usize], received: 0, contributors: HashSet::new() },
-            );
+            let mut part = Partial::new(size, 0);
+            part.set(0, 1);
+            self.add_partial(i, part);
             return Some(self.block(i, 0, size));
         }
         // 3. Endgame: ask for blocks others are already fetching.
@@ -640,9 +750,10 @@ impl Picker {
                 if !has.get(i as usize) {
                     continue;
                 }
-                for (j, b) in p.blocks.iter_mut().enumerate() {
-                    if *b != RECEIVED && *b < 2 && !mine.contains(&(i, j as u32 * BLOCK)) {
-                        *b += 1;
+                for j in 0..p.blocks.len() {
+                    let b = p.blocks[j];
+                    if b != RECEIVED && b < 2 && !mine.contains(&(i, j as u32 * BLOCK)) {
+                        p.set(j, b + 1);
                         found = Some((i, j, p.size));
                         break 'outer;
                     }
@@ -659,11 +770,7 @@ impl Picker {
     fn start_whole_piece(&mut self) -> Option<u32> {
         let i = self.choose_new(None)? as u32;
         let size = self.piece_size(i);
-        let nblocks = size.div_ceil(BLOCK) as usize;
-        self.partial.insert(
-            i,
-            Partial { size, blocks: vec![1u8; nblocks], data: vec![0u8; size as usize], received: 0, contributors: HashSet::new() },
-        );
+        self.add_partial(i, Partial::new(size, 1));
         Some(i)
     }
 
@@ -675,9 +782,9 @@ impl Picker {
             .iter_mut()
             .filter(|(i, p)| self.need.get(**i as usize) && p.blocks.iter().all(|&b| b == RECEIVED || b < 2))
             .min_by_key(|(_, p)| p.received)?;
-        for b in p.blocks.iter_mut() {
-            if *b != RECEIVED {
-                *b += 1;
+        for j in 0..p.blocks.len() {
+            if p.blocks[j] != RECEIVED {
+                p.set(j, p.blocks[j] + 1);
             }
         }
         Some(i)
@@ -686,57 +793,77 @@ impl Picker {
     /// Start a specific piece for a web seed run, if it is needed and free.
     fn start_piece_at(&mut self, i: u32) -> bool {
         let iu = i as usize;
-        if iu >= self.num || !self.need.get(iu) || self.partial.contains_key(&i) || self.verifying.contains(&i) {
+        if iu >= self.num || !self.need.get(iu) || self.started.get(iu) {
             return false;
         }
         let size = self.piece_size(i);
-        let nblocks = size.div_ceil(BLOCK) as usize;
-        self.partial.insert(
-            i,
-            Partial { size, blocks: vec![1u8; nblocks], data: vec![0u8; size as usize], received: 0, contributors: HashSet::new() },
-        );
+        self.add_partial(i, Partial::new(size, 1));
         true
     }
 
     /// The rarest needed piece nobody has started (among those `has` offers).
-    fn choose_new(&self, has: Option<&Bitfield>) -> Option<usize> {
-        let mut rng = rand::thread_rng();
-        let mut best: Option<(u16, u32, usize)> = None;
+    /// It reads the bitfields a byte at a time from a random place and stops
+    /// at the first piece as rare as any can be (see `rarest`), so it costs
+    /// little even with tens of thousands of pieces.
+    fn choose_new(&mut self, has: Option<&Bitfield>) -> Option<usize> {
         let need = self.need.as_bytes();
-        for bi in 0..need.len() {
-            let m = need[bi] & has.map_or(0xff, |h| h.as_bytes().get(bi).copied().unwrap_or(0));
-            if m == 0 {
+        let started = self.started.as_bytes();
+        let n = need.len();
+        if n == 0 {
+            return None;
+        }
+        let has = has.map(|h| h.as_bytes());
+        let offered = |bi: usize| has.map_or(0xff, |h| h.get(bi).copied().unwrap_or(0));
+        if self.sequential {
+            return (0..n).find_map(|bi| {
+                let m = need[bi] & !started[bi] & offered(bi);
+                (m != 0).then(|| bi * 8 + m.leading_zeros() as usize)
+            });
+        }
+        let first = rand::thread_rng().gen_range(0..n);
+        let mut best: Option<(u16, usize)> = None;
+        // The rarest of all pieces that could be started, to make `rarest`
+        // exact again after a full scan.
+        let mut rarest_all = u16::MAX;
+        for step in 0..n {
+            let bi = if first + step < n { first + step } else { first + step - n };
+            let mut free = need[bi] & !started[bi];
+            if free == 0 {
                 continue;
             }
-            for bit in 0..8 {
-                if m & (0x80 >> bit) == 0 {
-                    continue;
-                }
+            let mine = free & offered(bi);
+            while free != 0 {
+                let bit = free.leading_zeros() as usize;
+                free &= !(0x80 >> bit);
                 let i = bi * 8 + bit;
-                if self.partial.contains_key(&(i as u32)) || self.verifying.contains(&(i as u32)) {
+                let a = self.availability[i];
+                if a > 0 && a < rarest_all {
+                    rarest_all = a;
+                }
+                if mine & (0x80 >> bit) == 0 {
                     continue;
                 }
-                if self.sequential {
+                if a <= self.rarest {
                     return Some(i);
                 }
-                let a = self.availability[i];
-                if best.is_none_or(|b| a <= b.0) {
-                    let r: u32 = rng.r#gen();
-                    if best.is_none_or(|b| a < b.0 || r < b.1) {
-                        best = Some((a, r, i));
-                    }
+                if best.is_none_or(|b| a < b.0) {
+                    best = Some((a, i));
                 }
             }
         }
-        best.map(|b| b.2)
+        self.rarest = if rarest_all == u16::MAX { 0 } else { rarest_all };
+        best.map(|b| b.1)
     }
 
     fn release(&mut self, i: u32, begin: u32) {
         if let Some(p) = self.partial.get_mut(&i) {
             let j = (begin / BLOCK) as usize;
-            if let Some(b) = p.blocks.get_mut(j) {
-                if *b != RECEIVED && *b > 0 {
-                    *b -= 1;
+            if let Some(&b) = p.blocks.get(j) {
+                if b != RECEIVED && b > 0 {
+                    p.set(j, b - 1);
+                    if p.free > 0 {
+                        self.open.insert(i);
+                    }
                 }
             }
         }
@@ -756,6 +883,11 @@ impl Picker {
     /// Does `has` contain any piece we still need?
     fn wants_from(&self, has: &Bitfield) -> bool {
         self.need.as_bytes().iter().zip(has.as_bytes()).any(|(n, h)| n & h != 0)
+    }
+
+    /// Is every needed piece started (time for endgame)?
+    fn all_started(&self) -> bool {
+        self.need.as_bytes().iter().zip(self.started.as_bytes()).all(|(n, s)| n & !s == 0)
     }
 }
 
@@ -1069,6 +1201,7 @@ impl Torrent {
             total: info.total_length,
             have: Bitfield::new(n),
             need: Bitfield::new(n),
+            started: Bitfield::new(n),
             availability: vec![0; n],
             sequential: self.sequential,
             ..Default::default()
@@ -1096,7 +1229,7 @@ impl Torrent {
             p.haves_pending.clear();
             if !p.lane {
                 for i in p.has.iter_set() {
-                    self.picker.availability[i] += 1;
+                    self.picker.avail_add(i);
                 }
             }
         }
@@ -1143,7 +1276,7 @@ impl Torrent {
         let tx = self.inbox.clone();
         let n = self.picker.num;
         // Drop pieces in flight; they will be fetched again if needed.
-        self.picker.partial.clear();
+        self.picker.clear_partials();
         for p in self.peers.values_mut() {
             p.requests.clear();
         }
@@ -1302,6 +1435,8 @@ impl Torrent {
             }
         }
         self.picker.need = need;
+        // Pieces wanted again may be rarer than any before.
+        self.picker.rarest = 0;
     }
 
     // ---------------------------------------------------------- messages
@@ -1573,10 +1708,9 @@ impl Torrent {
             self.picker.release(i, b);
         }
         if self.info.is_some() && !p.lane {
-            for i in p.has.iter_set() {
-                if let Some(a) = self.picker.availability.get_mut(i) {
-                    *a = a.saturating_sub(1);
-                }
+            let num = self.picker.num;
+            for i in p.has.iter_set().filter(|&i| i < num) {
+                self.picker.avail_sub(i);
             }
         }
         if self.optimistic == Some(k) {
@@ -1591,10 +1725,9 @@ impl Torrent {
                 q.lane = false;
                 q.lane_retry = p.lane_retry;
                 if self.info.is_some() {
-                    for i in q.has.iter_set() {
-                        if let Some(a) = self.picker.availability.get_mut(i) {
-                            *a += 1;
-                        }
+                    let num = self.picker.num;
+                    for i in q.has.iter_set().filter(|&i| i < num) {
+                        self.picker.avail_add(i);
                     }
                 }
             }
@@ -1855,7 +1988,7 @@ impl Torrent {
                 }
                 p.has.set(i);
                 if !p.lane {
-                    self.picker.availability[i] += 1;
+                    self.picker.avail_add(i);
                 }
                 if !p.am_interested && self.picker.need.get(i) && self.phase == Phase::Ready {
                     p.am_interested = true;
@@ -1875,13 +2008,13 @@ impl Torrent {
                 let counts = !p.lane;
                 if counts {
                     for i in p.has.iter_set() {
-                        self.picker.availability[i] = self.picker.availability[i].saturating_sub(1);
+                        self.picker.avail_sub(i);
                     }
                 }
                 p.has = Bitfield::from_bytes(&bytes, self.picker.num);
                 if counts {
                     for i in p.has.iter_set() {
-                        self.picker.availability[i] += 1;
+                        self.picker.avail_add(i);
                     }
                 }
                 if self.drop_if_both_seeds(k) {
@@ -1994,7 +2127,7 @@ impl Torrent {
             return;
         }
         part.data[begin as usize..begin as usize + n].copy_from_slice(&data);
-        part.blocks[j] = RECEIVED;
+        part.set(j, RECEIVED);
         part.received += 1;
         part.contributors.insert(ip);
         let complete = part.received == part.blocks.len();
@@ -2014,8 +2147,9 @@ impl Torrent {
 
     /// All blocks are in: hash the piece and write it out, off the async threads.
     fn finish_piece(&mut self, index: u32) {
-        let Some(part) = self.picker.partial.remove(&index) else { return };
+        let Some(part) = self.picker.take_partial(index) else { return };
         if self.moving.is_some() {
+            self.picker.unstart(index);
             return; // fetched again after the move
         }
         self.picker.verifying.insert(index);
@@ -2110,7 +2244,7 @@ impl Torrent {
                             let b = j * BLOCK as usize;
                             let e = (b + BLOCK as usize).min(chunk.len());
                             part.data[b..e].copy_from_slice(&chunk[b..e]);
-                            part.blocks[j] = RECEIVED;
+                            part.set(j, RECEIVED);
                             part.received += 1;
                         }
                     }
@@ -2128,13 +2262,10 @@ impl Torrent {
                 ws.status = e;
                 ws.speed = Some(0);
                 ws.retry_at = Instant::now() + Duration::from_secs((15u64 << ws.failures.min(7)).min(3600));
-                for piece in &pieces {
-                    if let Some(part) = self.picker.partial.get_mut(piece) {
-                        for b in part.blocks.iter_mut() {
-                            if *b != RECEIVED && *b > 0 {
-                                *b -= 1;
-                            }
-                        }
+                for &piece in &pieces {
+                    let blocks = self.picker.partial.get(&piece).map_or(0, |p| p.blocks.len());
+                    for j in 0..blocks {
+                        self.picker.release(piece, j as u32 * BLOCK);
                     }
                 }
             }
@@ -2145,6 +2276,7 @@ impl Torrent {
     }
     fn on_verified(&mut self, index: u32, ok: bool, error: Option<String>, contributors: Vec<IpAddr>) {
         self.picker.verifying.remove(&index);
+        self.picker.unstart(index);
         if let Some(ws) = self.webseed_pieces.remove(&index) {
             if !ok {
                 if let Some(w) = self.web_seeds.get_mut(ws) {
@@ -2739,13 +2871,7 @@ impl Torrent {
         if self.active() {
             self.check_stalls();
             if self.phase == Phase::Ready {
-                let need = self.picker.need.count();
-                let started = self.picker.partial.len() + self.picker.verifying.len();
-                let unstarted = need > started
-                    || self.picker.need.iter_set().any(|i| {
-                        !self.picker.partial.contains_key(&(i as u32)) && !self.picker.verifying.contains(&(i as u32))
-                    });
-                self.endgame = !unstarted && need > 0;
+                self.endgame = self.picker.need.count() > 0 && self.picker.all_started();
             }
             self.connect_more();
             if self.ticks % 2 == 0 {
@@ -3242,5 +3368,93 @@ pub fn parse_resume(v: &Value) -> Resume {
             .iter()
             .map(|w| w.as_int() != Some(0))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picker(num: usize, piece_length: u32) -> Picker {
+        let mut need = Bitfield::new(num);
+        (0..num).for_each(|i| need.set(i));
+        Picker {
+            num,
+            piece_length,
+            total: num as u64 * piece_length as u64,
+            have: Bitfield::new(num),
+            need,
+            started: Bitfield::new(num),
+            availability: vec![1; num],
+            ..Default::default()
+        }
+    }
+
+    fn all(num: usize) -> Bitfield {
+        let mut b = Bitfield::new(num);
+        (0..num).for_each(|i| b.set(i));
+        b
+    }
+
+    #[test]
+    fn picker_hands_out_each_block_once() {
+        let mut p = picker(100, 4 * BLOCK);
+        let has = all(100);
+        let mine = HashSet::new();
+        let mut seen = HashSet::new();
+        while let Some((i, begin, len)) = p.pick(&has, &mine, false) {
+            assert_eq!(len, BLOCK);
+            assert!(seen.insert((i, begin)), "block {i}/{begin} handed out twice");
+        }
+        assert_eq!(seen.len(), 400);
+        assert!(p.all_started());
+        // Blocks given back are handed out again, and only those.
+        p.release(17, 2 * BLOCK);
+        p.release(80, 0);
+        let mut again: Vec<(u32, u32)> = std::iter::from_fn(|| p.pick(&has, &mine, false).map(|b| (b.0, b.1))).collect();
+        again.sort();
+        assert_eq!(again, vec![(17, 2 * BLOCK), (80, 0)]);
+        // Endgame: a second request for blocks already out, never a third.
+        let extra = std::iter::from_fn(|| p.pick(&has, &mine, true)).count();
+        assert_eq!(extra, 400);
+    }
+
+    #[test]
+    fn picker_prefers_rare_pieces() {
+        let mut p = picker(5000, BLOCK);
+        p.availability = vec![5; 5000];
+        p.availability[3777] = 2;
+        let has = all(5000);
+        assert_eq!(p.choose_new(Some(&has)), Some(3777));
+        p.add_partial(3777, Partial::new(BLOCK, 1));
+        // The rest are equal: any will do, but not the one already started.
+        let i = p.choose_new(Some(&has)).unwrap();
+        assert_ne!(i, 3777);
+        // Peers leave: a piece only one peer has now comes first.
+        for _ in 0..4 {
+            p.avail_sub(12);
+        }
+        assert_eq!(p.choose_new(Some(&has)), Some(12));
+        // Only what this peer has.
+        let mut some = Bitfield::new(5000);
+        some.set(4321);
+        assert_eq!(p.choose_new(Some(&some)), Some(4321));
+        // A piece given up can start again.
+        p.take_partial(3777);
+        p.unstart(3777);
+        assert_eq!(p.choose_new(Some(&has)), Some(12));
+        p.add_partial(12, Partial::new(BLOCK, 1));
+        assert_eq!(p.choose_new(Some(&has)), Some(3777));
+    }
+
+    #[test]
+    fn picker_in_order_when_sequential() {
+        let mut p = picker(64, BLOCK);
+        p.sequential = true;
+        let has = all(64);
+        p.need.clear(0);
+        assert_eq!(p.choose_new(Some(&has)), Some(1));
+        p.add_partial(1, Partial::new(BLOCK, 1));
+        assert_eq!(p.choose_new(Some(&has)), Some(2));
     }
 }
