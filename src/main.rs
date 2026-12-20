@@ -15,6 +15,7 @@ mod storage;
 mod torrent;
 mod tracker;
 mod tui;
+mod update;
 mod utp;
 mod wire;
 
@@ -39,11 +40,14 @@ USAGE
                                  make a .torrent from a file or folder
   fast info <FILE.torrent>      show what is inside a .torrent
   fast speedtest [SECONDS]      measure your connection with speed.cloudflare.com
+  fast update [--check]         install the newest fasT from GitHub now, checked first
+                                 (--check: only say whether there is a newer version)
   fast tui [TORRENT|MAGNET]...   the terminal version of the app
   fast open [MAGNET|FILE]...    for the desktop: add to the open window, or open one
   fast portmap-test [PORT]      check that the router opens a port (NAT-PMP / UPnP), then close it";
 
 fn main() -> Result<()> {
+    update::at_start();
     fd_budget();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -76,6 +80,7 @@ fn main() -> Result<()> {
         }
         Some("get") => runtime()?.block_on(get(&args[1..])),
         Some("speedtest") => runtime()?.block_on(speed_test(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(8.0))),
+        Some("update") => runtime()?.block_on(update::cli(&args[1..])),
         Some("--background") => gui_start(vec![], true),
         _ => gui_main(args.clone()),
     }
@@ -158,6 +163,13 @@ fn gui_start(inputs: Vec<String>, hidden: bool) -> Result<()> {
     }
     gui::run(session.clone(), rt.handle().clone(), errors, hidden);
     rt.block_on(session.shutdown());
+    // Restart for an update: the new program starts once this one is gone.
+    let restart = session.updater.take_restart();
+    drop(session);
+    drop(rt);
+    if let Some(r) = restart {
+        update::relaunch(r);
+    }
     Ok(())
 }
 

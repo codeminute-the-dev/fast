@@ -63,6 +63,8 @@ fast open [MAGNET|FILE]...
     what the desktop runs for magnet links
 fast portmap-test [PORT]
     check that the router opens a port (NAT-PMP / UPnP), then close it again
+fast update [--check]
+    install the newest fasT from GitHub now, checked first (--check only says if there is one)
 ```
 
 ## The window
@@ -168,6 +170,27 @@ notice in the window (and a desktop notification when the window isn't in front)
 A slower set of limits, switched from the bottom bar or on a schedule (hours and days,
 e.g. 9 to 17 on weekdays).
 
+### Updates
+
+About a minute after the window or the terminal version starts, and then once a day, fasT
+asks GitHub whether a newer release is out (`fast get` never asks). What happens next is
+the `updates` setting (Preferences, General, or the config file):
+
+- `auto` (the default): fasT downloads the file for your system and checks it two ways
+  before it goes anywhere. Its SHA-256 must be the one in the release's SHA256SUMS.txt,
+  and GitHub's build provenance for exactly that SHA-256 must say fasT's release workflow
+  built it from this repository at that version's tag. The new program is also started
+  once with `--version` and has to answer as that version. Then it replaces the old one,
+  and a bar in the window offers Restart; nothing restarts on its own.
+- `notify`: only a bar saying the new version is out, with a link to its release notes.
+- `off`: fasT never asks.
+
+Only real releases count: never a draft, a test version or an older version. Downloads
+come only over HTTPS from github.com, api.github.com and GitHub's download storage, with
+size limits. A copy that runs from a cargo `target/` folder or sits in a folder it can't
+write to never replaces itself; it only says that a new version is out. The request
+carries a plain `fasT/<version>` user agent and nothing about you.
+
 ### Folders and running in the background
 
 - Move finished downloads to: completed downloads move there and keep seeding.
@@ -254,7 +277,7 @@ Everything a peer, tracker or torrent sends is treated as hostile:
   connection limits, `max_active_downloads`, speed limits, `encryption`, `seed_ratio`,
   `min_free_mib`, `notify`, `preset`, `line_down_mbit`, `line_up_mbit`, `alt_limits`,
   `alt_down_limit_kib`, `alt_up_limit_kib`, `alt_schedule`, `completed_dir`, `watch_dir`,
-  `background`, `peer_info`, `utp`, `chat`, `chat_name`, `chat_about`)
+  `background`, `peer_info`, `utp`, `chat`, `chat_name`, `chat_about`, `updates`)
 - saved torrents, resume data (with per-torrent limits and added trackers), queue order,
   window size and all-time statistics: `~/.local/share/fast/`; the country and network
   databases in `~/.local/share/fast/geo/`

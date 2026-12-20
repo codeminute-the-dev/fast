@@ -75,6 +75,8 @@ pub struct Config {
     pub chat_name: String,
     /// A line about ourselves for the chat profile.
     pub chat_about: String,
+    /// New versions: install them, only say they are out, or don't ask (app only).
+    pub updates: crate::update::Mode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +416,7 @@ impl Default for Config {
             chat: true,
             chat_name: String::new(),
             chat_about: String::new(),
+            updates: crate::update::Mode::Auto,
         }
     }
 }
@@ -524,6 +527,7 @@ impl Config {
                 "chat" => c.chat = !matches!(v, "no" | "false" | "0" | "off"),
                 "chat_name" => c.chat_name = crate::chat::clean(v, crate::chat::MAX_NAME),
                 "chat_about" => c.chat_about = crate::chat::clean(v, crate::chat::MAX_ABOUT),
+                "updates" => c.updates = crate::update::Mode::parse(v).unwrap_or(c.updates),
                 _ => {}
             }
         }
@@ -588,7 +592,11 @@ impl Config {
              # Show each peer's country and network (ISP). Uses DB-IP.com's free databases,\n\
              # downloaded about once a month to ~/.local/share/fast/geo; lookups stay on this\n\
              # computer. no = off, nothing downloaded.\n\
-             peer_info = {}\n",
+             peer_info = {}\n\
+             # New versions of fasT. The app asks GitHub about a minute after it starts and then\n\
+             # once a day. auto: download it, check it (its SHA-256 and GitHub's build record)\n\
+             # and install it, to use after a restart. notify: only say it is out. off: never ask.\n\
+             updates = {}\n",
             self.download_dir.display(),
             self.port,
             self.max_peers,
@@ -617,7 +625,8 @@ impl Config {
             if self.chat { "yes" } else { "no" },
             self.chat_name,
             self.chat_about,
-            if self.peer_info { "yes" } else { "no" }
+            if self.peer_info { "yes" } else { "no" },
+            self.updates.key()
         )
     }
 }
@@ -858,6 +867,8 @@ pub struct Session {
     geo_wake: Arc<tokio::sync::Notify>,
     /// The window is up, so chats have somewhere to show.
     chat_ui: AtomicBool,
+    /// New versions (the app starts it; `fast get` never does).
+    pub updater: Arc<crate::update::Updater>,
     _lock: Option<std::fs::File>,
 }
 
@@ -961,6 +972,7 @@ impl Session {
         *shared.chat_name.lock().unwrap() = config.chat_name.clone();
         *shared.chat_about.lock().unwrap() = config.chat_about.clone();
         let stats = Stats::load(config.state_dir.as_deref());
+        let updater = crate::update::Updater::new(config.updates, config.state_dir.clone());
         let s = Arc::new(Session {
             config,
             raise: AtomicBool::new(false),
@@ -976,6 +988,7 @@ impl Session {
             geo_status: Mutex::new(GeoStatus::Off),
             geo_wake: Arc::default(),
             chat_ui: AtomicBool::new(false),
+            updater,
             _lock: lock,
         });
         if let Some(dir) = &s.config.state_dir {
@@ -1181,6 +1194,12 @@ impl Session {
         self.live.lock().unwrap().peer_info = on;
         save_keys(&[("peer_info", if on { "yes" } else { "no" }.into())]);
         self.geo_wake.notify_one();
+    }
+
+    /// Change the `updates` setting, now and in the config.
+    pub fn set_updates(&self, mode: crate::update::Mode) {
+        self.updater.set_mode(mode);
+        save_keys(&[("updates", mode.key().into())]);
     }
 
     /// Keeps the country and network databases loaded and up to date while

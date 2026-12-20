@@ -12,6 +12,7 @@ repository = "https://github.com/codeminute-the-dev/fast"
 tokio = { version = "1", features = ["full"] }
 ratatui = "0.30"
 sha1 = "0.10"
+sha2 = "0.10"
 rand = "0.8"
 anyhow = "1"
 libc = "0.2"

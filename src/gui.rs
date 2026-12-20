@@ -5,6 +5,7 @@ use crate::metainfo::{Hash, Magnet, hex};
 use crate::session::{self, Config, GeoStatus, Preset, Schedule, Session};
 use crate::torrent::{Snapshot, State};
 use crate::tui::{ago, duration, rate, size};
+use crate::update;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib, pango};
 use std::cell::{Cell, RefCell};
@@ -42,6 +43,7 @@ progressbar.error > trough > progress { background-color: @error_color; }
 .graph { border-radius: 8px; background: alpha(@window_fg_color, 0.03); }
 .graph-legend { font-feature-settings: "tnum"; }
 .tracker-text { padding: 6px; }
+.update-bar { padding: 6px 8px 6px 14px; background: alpha(@accent_bg_color, 0.16); }
 "#;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1079,6 +1081,12 @@ struct Ui {
     pending_select: RefCell<Vec<Hash>>,
     /// Chat requests already announced with a toast.
     chat_announced: RefCell<HashSet<(Hash, u64)>>,
+    /// A new version is out, or installed and waiting for a restart.
+    update_bar: gtk::Revealer,
+    update_text: gtk::Label,
+    update_link: gtk::LinkButton,
+    update_restart: gtk::Button,
+    update_seen: RefCell<Option<update::Status>>,
 }
 
 /// Run the window until it closes.
@@ -1087,6 +1095,7 @@ pub fn run(session: Arc<Session>, rt: tokio::runtime::Handle, errors: Vec<String
     let _guard = rt.enter();
     session.start_geo(&rt);
     session.start_chat();
+    session.updater.start(&rt);
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_startup(|_| style());
     let errors = RefCell::new(errors);
@@ -1334,8 +1343,28 @@ impl Ui {
         statusbar.append(&status_left);
         statusbar.append(&limits_button);
 
+        // Update bar, under the header bar.
+        let update_text = label("");
+        update_text.set_hexpand(true);
+        update_text.set_wrap(true);
+        let update_link = gtk::LinkButton::with_label(&update::notes_url(update::Version::running()), "What's New");
+        update_link.set_valign(gtk::Align::Center);
+        let update_restart = gtk::Button::builder().label("Restart").valign(gtk::Align::Center).build();
+        update_restart.add_css_class("suggested-action");
+        let update_hide = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).tooltip_text("Hide").build();
+        update_hide.add_css_class("flat");
+        let bar = hbox(10);
+        bar.add_css_class("update-bar");
+        bar.append(&gtk::Image::from_icon_name("software-update-available-symbolic"));
+        bar.append(&update_text);
+        bar.append(&update_link);
+        bar.append(&update_restart);
+        bar.append(&update_hide);
+        let update_bar = gtk::Revealer::builder().child(&bar).transition_type(gtk::RevealerTransitionType::SlideDown).build();
+
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
+        toolbar.add_top_bar(&update_bar);
         toolbar.add_top_bar(&search_bar);
         toolbar.set_content(Some(&split));
         toolbar.add_bottom_bar(&statusbar);
@@ -1425,7 +1454,16 @@ impl Ui {
             offered: RefCell::new(String::new()),
             pending_select: RefCell::new(vec![]),
             chat_announced: RefCell::new(HashSet::new()),
+            update_bar,
+            update_text,
+            update_link,
+            update_restart,
+            update_seen: RefCell::new(None),
         });
+        let u = ui.clone();
+        ui.update_restart.connect_clicked(move |_| u.restart_for_update());
+        let u = ui.clone();
+        update_hide.connect_clicked(move |_| u.update_bar.set_reveal_child(false));
         let u = ui.clone();
         ui.window.connect_close_request(move |w| {
             u.save_state();
@@ -1965,6 +2003,66 @@ impl Ui {
         self.show_details();
     }
 
+    /// Shows what the updater found, once per change.
+    fn update_news(&self) {
+        let st = self.session.updater.status();
+        if self.update_seen.borrow().as_ref() == Some(&st) {
+            return;
+        }
+        *self.update_seen.borrow_mut() = Some(st.clone());
+        match st {
+            update::Status::Installed(v) => {
+                self.update_text.set_label(&format!("fasT {v} is installed. Restart to use it."));
+                self.update_link.set_label("What's New");
+                self.update_link.set_uri(&update::notes_url(v));
+                self.update_restart.set_visible(true);
+                self.update_bar.set_reveal_child(true);
+                if !self.window.is_visible() {
+                    crate::notify(&format!("fasT {v} is installed"), "It runs after a restart: open fasT and click Restart, or quit fasT and start it again.");
+                }
+            }
+            update::Status::Available { version, why } => {
+                self.update_text.set_label(&match why {
+                    None => format!("fasT {version} is out."),
+                    Some(w) => format!("fasT {version} is out, but {w}."),
+                });
+                self.update_link.set_label("Download");
+                self.update_link.set_uri(&update::notes_url(version));
+                self.update_restart.set_visible(false);
+                self.update_bar.set_reveal_child(true);
+            }
+            _ => self.update_bar.set_reveal_child(false),
+        }
+    }
+
+    /// Quits as usual; main() then starts the new version.
+    fn restart_for_update(&self) {
+        self.session.updater.request_restart(!self.window.is_visible());
+        self.save_state();
+        if let Some(app) = self.window.application() {
+            app.quit();
+        }
+    }
+
+    /// The Updates setting's subtitle: what it does, and where things stand.
+    fn update_summary(&self, mode: update::Mode) -> String {
+        let what = match mode {
+            update::Mode::Auto => "fasT asks GitHub once a day. A new version is checked (its SHA-256 and GitHub's build record) before it is installed, and runs after a restart.",
+            update::Mode::Notify => "fasT asks GitHub once a day and tells you when a new version is out.",
+            update::Mode::Off => "fasT never asks about new versions.",
+        };
+        let blocked = (mode == update::Mode::Auto).then(|| self.session.updater.blocked()).flatten().map(|w| format!("This copy only tells you: {w}."));
+        let now = match self.session.updater.status() {
+            update::Status::UpToDate => Some(format!("fasT {} is up to date.", env!("CARGO_PKG_VERSION"))),
+            update::Status::Installing(v) => Some(format!("Installing fasT {v}...")),
+            update::Status::Installed(v) => Some(format!("fasT {v} is installed; restart to use it.")),
+            update::Status::Available { version, .. } => Some(format!("fasT {version} is out.")),
+            update::Status::Failed(e) => Some(e),
+            update::Status::Idle | update::Status::Checking => None,
+        };
+        [Some(what.to_string()), blocked, now].into_iter().flatten().collect::<Vec<_>>().join(" ")
+    }
+
     fn toast(&self, text: &str) {
         self.toasts.add_toast(adw::Toast::new(&glib::markup_escape_text(text)));
     }
@@ -2124,6 +2222,7 @@ impl Ui {
         if self.session.raise.swap(false, Ordering::Relaxed) {
             self.window.present();
         }
+        self.update_news();
         // Closed to the background: nothing to draw.
         if !self.window.is_visible() {
             return;
@@ -2998,6 +3097,24 @@ impl Ui {
             }
         });
         g.add(&login);
+        page.add(&g);
+
+        let g = adw::PreferencesGroup::builder().title("Updates").build();
+        let modes = gtk::StringList::new(&["Install automatically", "Only tell me", "Off"]);
+        let mode = self.session.updater.mode();
+        let updates = adw::ComboRow::builder()
+            .title("New versions of fasT")
+            .subtitle(self.update_summary(mode))
+            .model(&modes)
+            .selected(update::Mode::ALL.iter().position(|m| *m == mode).unwrap_or(0) as u32)
+            .build();
+        let ui = self.clone();
+        updates.connect_selected_notify(move |r| {
+            let m = update::Mode::ALL.get(r.selected() as usize).copied().unwrap_or(update::Mode::Auto);
+            ui.session.set_updates(m);
+            r.set_subtitle(&ui.update_summary(m));
+        });
+        g.add(&updates);
         page.add(&g);
         dlg.add(&page);
 

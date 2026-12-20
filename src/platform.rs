@@ -146,6 +146,42 @@ pub fn alert(title: &str, body: &str) {
     }
 }
 
+/// Waits until process `pid` has exited, at most `limit` (a restarted fasT
+/// waits for the copy it replaces).
+#[cfg(unix)]
+pub fn wait_for_exit(pid: u32, limit: std::time::Duration) {
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        // SAFETY: signal 0 only asks whether the process exists.
+        if unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 {
+            return;
+        }
+        // Exited but not yet collected by its parent counts as gone.
+        #[cfg(target_os = "linux")]
+        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            if stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')) {
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(windows)]
+pub fn wait_for_exit(pid: u32, limit: std::time::Duration) {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    // SAFETY: a handle we opened and close again; a null one means the
+    // process is already gone.
+    unsafe {
+        let h = win::OpenProcess(SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return;
+        }
+        win::WaitForSingleObject(h, limit.as_millis().min(u32::MAX as u128) as u32);
+        win::CloseHandle(h);
+    }
+}
+
 /// Start with Windows: a value under the current user's Run key.
 #[cfg(windows)]
 pub mod autostart {
@@ -237,6 +273,9 @@ mod win {
         pub fn DeviceIoControl(h: Handle, code: u32, inb: *const c_void, ins: u32, outb: *mut c_void, outs: u32, got: *mut u32, ov: *mut c_void) -> i32;
         pub fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32;
         pub fn GetDiskFreeSpaceExW(path: *const u16, free: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        pub fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
+        pub fn CloseHandle(h: Handle) -> i32;
     }
     #[link(name = "user32")]
     unsafe extern "system" {

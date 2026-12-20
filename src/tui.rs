@@ -142,6 +142,7 @@ struct App {
 
 pub fn run(s: Arc<Session>, rt: tokio::runtime::Handle, errors: Vec<String>) -> Result<()> {
     s.start_geo(&rt);
+    s.updater.start(&rt);
     let mut terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
     let mut app = App {
@@ -519,6 +520,8 @@ impl App {
         if let Some((m, _, err)) = &self.message {
             let style = if *err { Style::new().fg(Color::Red).bold() } else { Style::new().fg(Color::Green) };
             f.render_widget(Paragraph::new(Span::styled(format!(" {m}"), style)), msg);
+        } else if let Some(note) = update_note(&self.s.updater.status()) {
+            f.render_widget(Paragraph::new(Span::styled(format!(" {note}"), Style::new().fg(Color::Yellow))), msg);
         }
         self.draw_footer(f, footer);
         match &self.mode {
@@ -1004,6 +1007,17 @@ impl App {
             Style::new().fg(Color::DarkGray),
         ));
         f.render_widget(Paragraph::new(lines), inner);
+    }
+}
+
+/// The status line between messages: a new version is out, or installed.
+fn update_note(st: &crate::update::Status) -> Option<String> {
+    use crate::update::{Status, notes_url};
+    match st {
+        Status::Installed(v) => Some(format!("fasT {v} is installed: quit (q) and start fasT again to use it. What's new: {}", notes_url(*v))),
+        Status::Available { version, why: None } => Some(format!("fasT {version} is out: {}", notes_url(*version))),
+        Status::Available { version, why: Some(w) } => Some(format!("fasT {version} is out ({}), but {w}", notes_url(*version))),
+        _ => None,
     }
 }
 
