@@ -150,7 +150,16 @@ fn hash(index: u32, begin: u32, data: &[u8]) -> u64 {
 
 impl Packer {
     /// The frame for one block, and how many bytes compression saved.
+    #[cfg(test)]
     pub fn frame(&mut self, index: u32, begin: u32, data: &[u8], how: Compress) -> (Vec<u8>, usize) {
+        let mut out = Vec::new();
+        let saved = self.frame_into(index, begin, data, how, &mut out);
+        (out, saved)
+    }
+
+    /// Append the frame for one block to `out`; returns how many bytes
+    /// compression saved.
+    pub fn frame_into(&mut self, index: u32, begin: u32, data: &[u8], how: Compress, out: &mut Vec<u8>) -> usize {
         let h = hash(index, begin, data);
         let mut body = None;
         let mut codec = RAW;
@@ -211,7 +220,7 @@ impl Packer {
                 data
             }
         };
-        let mut out = Vec::with_capacity(HEAD + payload.len());
+        out.reserve(HEAD + payload.len());
         out.push(BLOCK);
         out.push(codec);
         out.extend_from_slice(&index.to_be_bytes());
@@ -219,7 +228,7 @@ impl Packer {
         out.extend_from_slice(&(data.len() as u32).to_be_bytes());
         out.extend_from_slice(&h.to_be_bytes());
         out.extend_from_slice(payload);
-        (out, data.len() - payload.len())
+        data.len() - payload.len()
     }
 }
 

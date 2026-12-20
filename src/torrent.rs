@@ -10,6 +10,7 @@ use crate::metainfo::{self, Hash, Info, hex, sha1};
 use crate::peer::{self, Limits, PeerEvent, PeerKey};
 use crate::storage::Storage;
 use crate::tracker::{self, Event};
+use crate::upload::Out;
 use crate::wire::{Bitfield, Handshake, Message};
 use rand::Rng;
 use rand::seq::SliceRandom;
@@ -32,9 +33,9 @@ const WEB_SEED_RUN: u64 = 4 << 20;
 const METADATA_PIECE: usize = 16 * 1024;
 /// Requests we take from one connection ("reqq" in our extension handshake).
 const REQQ: usize = 500;
-/// Most block bytes one connection may have waiting to go out: its REQQ
-/// requests at the usual block size.
-const MAX_UNSENT: usize = REQQ * BLOCK as usize;
+/// Requests one connection may have handed to its sender that the sender
+/// hasn't taken yet: a peer that asks and never reads can't make that grow.
+const MAX_QUEUED: usize = REQQ;
 /// PEX flag: the peer supports uTP.
 const PEX_UTP: u8 = 0x04;
 
@@ -394,7 +395,6 @@ pub enum TorrentMsg {
     Stop { remove: bool, delete_data: bool, done: oneshot::Sender<()> },
     // Replies from jobs this task started.
     Verified { index: u32, ok: bool, error: Option<String>, contributors: Vec<IpAddr> },
-    BlockRead { key: PeerKey, index: u32, begin: u32, data: Option<Vec<u8>> },
     TrackerDone { idx: usize, result: Result<tracker::Response, String>, event: Event },
     CheckDone { generation: u64, have: Bitfield },
     DhtDone,
@@ -448,7 +448,13 @@ impl Meter {
 
 struct Peer {
     addr: SocketAddr,
-    tx: mpsc::UnboundedSender<Message>,
+    tx: mpsc::UnboundedSender<Out>,
+    /// Block bytes its connection has sent and the meters not yet counted.
+    sent: Arc<AtomicU64>,
+    /// Requests handed to the connection's sender and not yet taken by it.
+    queued: Arc<AtomicUsize>,
+    /// Blocks its connection may hand us before we have handled them.
+    credit: Arc<tokio::sync::Semaphore>,
     id: Hash,
     client: String,
     incoming: bool,
@@ -468,10 +474,6 @@ struct Peer {
     up: Meter,
     downloaded: u64,
     uploaded: u64,
-    pending_reads: usize,
-    /// Bytes of blocks they asked for that are read or being read but not
-    /// written to the socket yet (shared with the connection's writer).
-    backlog: Arc<AtomicUsize>,
     ut_metadata: Option<u8>,
     ut_pex: Option<u8>,
     /// Their id for the fasT protocol extension: a fellow fasT client.
@@ -500,7 +502,14 @@ struct Peer {
 
 impl Peer {
     fn send(&self, m: Message) {
-        let _ = self.tx.send(m);
+        let _ = self.tx.send(Out::Msg(m));
+    }
+    /// Count what the connection sent since last time.
+    fn count_sent(&mut self) -> u64 {
+        let n = self.sent.swap(0, Ordering::Relaxed);
+        self.up.add(n as usize);
+        self.uploaded += n;
+        n
     }
     fn send_ext(&self, id: u8, v: &Value, trailer: &[u8]) {
         let mut payload = bencode::encode(v);
@@ -1459,21 +1468,6 @@ impl Torrent {
             }
             TorrentMsg::Stop { .. } => unreachable!(),
             TorrentMsg::Verified { index, ok, error, contributors } => self.on_verified(index, ok, error, contributors),
-            TorrentMsg::BlockRead { key, index, begin, data } => {
-                let Some(p) = self.peers.get_mut(&key) else { return };
-                p.pending_reads = p.pending_reads.saturating_sub(1);
-                let Some(data) = data else { return };
-                if p.am_choking {
-                    p.backlog.fetch_sub(data.len(), Ordering::Relaxed);
-                    return;
-                }
-                let n = data.len();
-                p.up.add(n);
-                p.uploaded += n as u64;
-                p.send(Message::Piece { index, begin, data });
-                self.up.add(n);
-                self.uploaded += n as u64;
-            }
             TorrentMsg::TrackerDone { idx, result, event } => self.on_tracker(idx, result, event),
             TorrentMsg::CheckDone { generation, have } => {
                 if generation == self.check_generation && self.phase == Phase::Checking {
@@ -1560,7 +1554,10 @@ impl Torrent {
     }
 
     fn drop_peer_retry(&mut self, k: PeerKey, retry: Duration) {
-        let Some(p) = self.peers.remove(&k) else { return };
+        let Some(mut p) = self.peers.remove(&k) else { return };
+        let sent = p.count_sent();
+        self.up.add(sent as usize);
+        self.uploaded += sent;
         if p.chat != crate::chat::State::None {
             let chats = &self.shared.chats;
             chats.drop_invite(self.info_hash, k);
@@ -1677,7 +1674,7 @@ impl Torrent {
 
     fn on_peer_event(&mut self, k: PeerKey, ev: PeerEvent) {
         match ev {
-            PeerEvent::Connected { handshake, tx, encrypted, utp, backlog } => {
+            PeerEvent::Connected { handshake, tx, sent, queued, credit, encrypted, utp } => {
                 let Some((addr, incoming, mut slot)) = self.connecting.remove(&k) else { return };
                 self.lane_dials.remove(&k);
                 slot.established();
@@ -1715,6 +1712,9 @@ impl Torrent {
                 let p = Peer {
                     addr,
                     tx,
+                    sent,
+                    queued,
+                    credit,
                     id: handshake.peer_id,
                     client: peer::client_name(&handshake.peer_id),
                     incoming,
@@ -1734,8 +1734,6 @@ impl Torrent {
                     up: Meter::default(),
                     downloaded: 0,
                     uploaded: 0,
-                    pending_reads: 0,
-                    backlog,
                     ut_metadata: None,
                     ut_pex: None,
                     fast: None,
@@ -1804,11 +1802,15 @@ impl Torrent {
     }
 
     fn on_peer_msg(&mut self, k: PeerKey, m: Message) {
-        if !self.peers.contains_key(&k) {
-            return;
+        let Some(p) = self.peers.get(&k) else { return };
+        if matches!(m, Message::Piece { .. }) {
+            p.credit.add_permits(1);
         }
         match m {
-            Message::KeepAlive | Message::Unknown(_) | Message::Cancel { .. } => {}
+            Message::KeepAlive | Message::Unknown(_) => {}
+            Message::Cancel { index, begin, length } => {
+                let _ = self.peers[&k].tx.send(Out::Cancel { index, begin, length });
+            }
             Message::Choke => {
                 let p = self.peers.get_mut(&k).unwrap();
                 p.peer_choking = true;
@@ -1955,24 +1957,17 @@ impl Torrent {
             || length == 0
             || length > 128 * 1024
             || begin as u64 + length as u64 > self.picker.piece_size(index) as u64
-            || p.pending_reads >= 256
-            // More than the requests we said we take (reqq): a peer that
-            // asks and never reads would otherwise fill our memory.
-            || p.backlog.load(Ordering::Relaxed) + length as usize > MAX_UNSENT
         {
             return;
         }
-        p.pending_reads += 1;
-        p.backlog.fetch_add(length as usize, Ordering::Relaxed);
-        let backlog = p.backlog.clone();
-        let tx = self.inbox.clone();
-        tokio::task::spawn_blocking(move || {
-            let data = storage.read(index as usize, begin, length as usize).ok();
-            if data.is_none() {
-                backlog.fetch_sub(length as usize, Ordering::Relaxed);
-            }
-            let _ = tx.send(TorrentMsg::BlockRead { key: k, index, begin, data });
-        });
+        // More than the requests we said we take (reqq), still waiting for
+        // the sender: it isn't keeping up with them, so drop this one.
+        if p.queued.load(Ordering::Relaxed) >= MAX_QUEUED {
+            return;
+        }
+        // The connection reads it from disk when its turn to go comes.
+        p.queued.fetch_add(1, Ordering::Relaxed);
+        let _ = p.tx.send(Out::Serve { storage, index, begin, length });
     }
 
     fn on_block(&mut self, k: PeerKey, index: u32, begin: u32, data: Vec<u8>) {
@@ -2711,6 +2706,12 @@ impl Torrent {
 
     fn on_tick(&mut self) {
         self.ticks += 1;
+        let mut sent = 0;
+        for p in self.peers.values_mut() {
+            sent += p.count_sent();
+        }
+        self.up.add(sent as usize);
+        self.uploaded += sent;
         self.down.tick();
         self.up.tick();
         for p in self.peers.values_mut() {

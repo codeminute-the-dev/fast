@@ -5,6 +5,7 @@ mod gui;
 mod metainfo;
 mod mse;
 mod peer;
+mod upload;
 mod platform;
 mod portmap;
 mod session;

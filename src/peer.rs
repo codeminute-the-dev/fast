@@ -1,9 +1,10 @@
 //! One task per peer connection: connects, handshakes, then pumps messages
 //! between the socket and the torrent task.
 
-use crate::fastproto::{self, Caps, Packer, Unpacker};
+use crate::fastproto::{self, Caps, Unpacker};
 use crate::metainfo::Hash;
 use crate::mse::{self, Encryption, PeerConn, Transport};
+use crate::upload::{self, Out};
 use crate::utp::Utp;
 use crate::wire::{HANDSHAKE_LEN, Handshake, Message, read_message};
 use std::net::SocketAddr;
@@ -11,17 +12,25 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
+use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
 pub type PeerKey = u64;
 
+/// Blocks one connection may have handed to the torrent that it hasn't
+/// handled yet. Past that the connection stops reading, so a fast sender
+/// slows down instead of piling blocks up in front of the torrent (which
+/// then answers everything else, its once-a-second tick included, late).
+pub const PIECE_CREDIT: usize = 64;
+
 #[derive(Debug)]
 pub enum PeerEvent {
-    /// `backlog`: bytes of blocks handed to `tx` that are not written to the
-    /// socket yet (the torrent adds, the writer takes off).
-    Connected { handshake: Handshake, tx: mpsc::UnboundedSender<Message>, encrypted: bool, utp: bool, backlog: Arc<AtomicUsize> },
+    /// `sent` counts the block bytes the connection sends; `queued` the
+    /// requests handed to `tx` that its sender hasn't taken yet (the torrent
+    /// adds, the sender takes off).
+    /// `credit`: the torrent gives one back for every block it has handled.
+    Connected { handshake: Handshake, tx: mpsc::UnboundedSender<Out>, sent: Arc<AtomicU64>, queued: Arc<AtomicUsize>, credit: Arc<tokio::sync::Semaphore>, encrypted: bool, utp: bool },
     Msg(Message),
     /// The connection ended; `connected` is false when it never got past
     /// the handshake.
@@ -204,72 +213,18 @@ async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limi
     let encrypted = conn.encrypted;
     let utp = conn.is_utp();
     let (rd, wr) = conn.into_split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
-    let backlog = Arc::new(AtomicUsize::new(0));
-    let unsent = backlog.clone();
-    if inbox.send((key, PeerEvent::Connected { handshake: theirs, tx, encrypted, utp, backlog })).is_err() {
+    let (tx, rx) = mpsc::unbounded_channel::<Out>();
+    let sent = Arc::new(AtomicU64::new(0));
+    let queued = Arc::new(AtomicUsize::new(0));
+    let credit = Arc::new(tokio::sync::Semaphore::new(PIECE_CREDIT));
+    if inbox.send((key, PeerEvent::Connected { handshake: theirs, tx, sent: sent.clone(), queued: queued.clone(), credit: credit.clone(), encrypted, utp })).is_err() {
         return;
     }
 
     // What the other side speaks of the fasT protocol, once its extension
     // handshake arrives.
     let caps = Arc::new(Caps::default());
-    let up = limits.clone();
-    let their_caps = caps.clone();
-    let mut writer = tokio::spawn(async move {
-        let mut w = BufWriter::with_capacity(64 * 1024, wr);
-        let mut buf = Vec::with_capacity(32 * 1024);
-        let mut packer = Packer::default();
-        let mut queue: std::collections::VecDeque<Message> = std::collections::VecDeque::new();
-        loop {
-            if queue.is_empty() {
-                match tokio::time::timeout(Duration::from_secs(90), rx.recv()).await {
-                    Ok(Some(m)) => queue.push_back(m),
-                    Ok(None) => break, // torrent dropped us
-                    Err(_) => queue.push_back(Message::KeepAlive),
-                }
-            }
-            while let Ok(m) = rx.try_recv() {
-                queue.push_back(m);
-            }
-            // Chat goes out ahead of blocks waiting for the upload limit.
-            let ext = their_caps.ext();
-            let is_chat = |m: &Message| {
-                matches!(m, Message::Extended { id, payload } if Some(*id) == ext && payload.first() == Some(&fastproto::CHAT))
-            };
-            let i = queue.iter().position(is_chat).unwrap_or(0);
-            let msg = queue.remove(i).unwrap();
-            let urgent = is_chat(&msg);
-            let block = if let Message::Piece { data, .. } = &msg { data.len() } else { 0 };
-            // To a fasT peer a block goes in a fasT frame: hashed, and
-            // compressed when that helps.
-            let msg = match (msg, their_caps.ext()) {
-                (Message::Piece { index, begin, data }, Some(ext)) => {
-                    let how = their_caps.compress(fastproto::level_for(up.up_limit()));
-                    let (payload, saved) = packer.frame(index, begin, &data, how);
-                    fastproto::SAVED_UP.fetch_add(saved as u64, Ordering::Relaxed);
-                    up.take_up(payload.len()).await;
-                    Message::Extended { id: ext, payload }
-                }
-                (m, _) => m,
-            };
-            if let Message::Piece { data, .. } = &msg {
-                up.take_up(data.len()).await;
-            }
-            buf.clear();
-            msg.encode(&mut buf);
-            if w.write_all(&buf).await.is_err() {
-                break;
-            }
-            if block > 0 {
-                unsent.fetch_sub(block, Ordering::Relaxed);
-            }
-            if (urgent || (queue.is_empty() && rx.is_empty())) && w.flush().await.is_err() {
-                break;
-            }
-        }
-        let _ = w.shutdown().await;
-    });
+    let mut writer = tokio::spawn(upload::run(rx, wr, caps.clone(), limits.clone(), sent, queued));
 
     let mut r = BufReader::with_capacity(64 * 1024, rd);
     let mut unpacker = Unpacker::default();
@@ -285,6 +240,10 @@ async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limi
             while let Some((msg, size)) = held_rx.recv().await {
                 if matches!(msg, Message::Piece { .. }) {
                     limits.take_down(size).await;
+                    match credit.acquire().await {
+                        Ok(permit) => permit.forget(),
+                        Err(_) => break,
+                    }
                 }
                 if inbox.send((key, PeerEvent::Msg(msg))).is_err() {
                     break;
