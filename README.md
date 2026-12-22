@@ -229,14 +229,14 @@ carries a plain `fasT/<version>` user agent and nothing about you.
 - choosing which files to download, speed limits, private torrents (no DHT or PEX)
 - automatic port forwarding through NAT-PMP or UPnP
 - uTP (BitTorrent over UDP, BEP 29) on the same port as TCP and the DHT: peers can connect
-  either way, and fasT tries uTP as soon as TCP fails, or after
-  2 seconds without an answer (TCP stays first). A stray lost packet doesn't slow it down while the line has
-  room (up to 2% loss), but it goes carefully once a queue builds up. uTP's LEDBAT congestion control backs off at about 100 ms of
-  queueing delay, so uploads over it leave room for games and calls. Lost packets are
-  found through selective acks covering the whole receive window, lost resends are sent
-  again without waiting for the timer, and a tail-loss probe restarts a connection whose
-  acks went missing. Tested against Transmission's libutp; `P` marks uTP peers in the
-  Peers list
+  either way, and fasT tries uTP as soon as TCP fails, or after 2 seconds without an
+  answer (TCP stays first). A stray lost packet doesn't slow it down while the line has
+  room (up to 2% loss), but it goes carefully once a queue builds up. uTP's LEDBAT
+  congestion control backs off at about 100 ms of queueing delay, so uploads over it leave
+  room for games and calls. Lost packets are found through selective acks covering 2,016
+  packets, lost resends are sent again without waiting for the timer, and a tail-loss
+  probe restarts a connection whose acks went missing. Tested against Transmission's
+  libutp; `P` marks uTP peers in the Peers list
 - the fasT protocol between fasT clients: compressed, hash-checked blocks and chat (above)
 - protocol encryption (MSE/PE, RC4 with a Diffie-Hellman handshake), tested against
   qBittorrent, Deluge and rTorrent
