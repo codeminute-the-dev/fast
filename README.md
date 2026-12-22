@@ -229,8 +229,9 @@ carries a plain `fasT/<version>` user agent and nothing about you.
 - choosing which files to download, speed limits, private torrents (no DHT or PEX)
 - automatic port forwarding through NAT-PMP or UPnP
 - uTP (BitTorrent over UDP, BEP 29) on the same port as TCP and the DHT: peers can connect
-  either way, and fasT falls back to uTP when TCP can't reach a peer (TCP stays first, it
-  is the faster of the two). uTP's LEDBAT congestion control backs off at about 100 ms of
+  either way, and fasT tries uTP as soon as TCP fails, or after
+  2 seconds without an answer (TCP stays first). A stray lost packet doesn't slow it down while the line has
+  room (up to 2% loss), but it goes carefully once a queue builds up. uTP's LEDBAT congestion control backs off at about 100 ms of
   queueing delay, so uploads over it leave room for games and calls. Lost packets are
   found through selective acks covering the whole receive window, lost resends are sent
   again without waiting for the timer, and a tail-loss probe restarts a connection whose

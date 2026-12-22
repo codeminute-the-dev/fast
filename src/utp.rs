@@ -36,13 +36,31 @@ const PAYLOAD: usize = PACKET - HEADER;
 /// Bytes the writer can queue before it has to wait.
 const SEND_BUFFER: usize = 256 * 1024;
 /// Receive window we advertise.
-const RECV_WINDOW: usize = 1024 * 1024;
+/// It caps one connection at a window per round trip, so it has to hold a fast
+/// line's worth of data from far away (4 MiB: over 500 Mbit/s at 60 ms).
+const RECV_WINDOW: usize = 4 * 1024 * 1024;
 const MAX_CWND: f64 = 4.0 * 1024.0 * 1024.0;
 const MIN_CWND: f64 = PACKET as f64;
 /// LEDBAT aims for this much queueing delay, in microseconds.
 const TARGET: f64 = 100_000.0;
+/// Less queueing delay than this (microseconds) means the line has room.
+/// Only then do we grow fast and shrug off stray losses; with a queue
+/// building up we may be in someone's way, and go carefully.
+const ROOM: f64 = 10_000.0;
 /// Most the window grows per round trip outside slow start, in bytes.
 const GAIN: f64 = 3000.0;
+/// The same while the line has room, as a share of the window. (GAIN alone
+/// would take minutes to fill a fast line to a distant peer.)
+const GAIN_SHARE: f64 = 0.05;
+/// Losing up to this share of packets while no queue builds up is a flaky
+/// line (WiFi, mostly), not a full one: slowing down wouldn't help.
+const LOSS_OK: f64 = 0.02;
+/// What a cut leaves of the window when there was no queue (else half).
+const CUT: f64 = 0.7;
+/// The loss share is taken over about this many recent packets. It starts
+/// from LOSS_PRIOR packets without loss, so one early loss proves nothing.
+const LOSS_SPAN: f64 = 1000.0;
+const LOSS_PRIOR: f64 = 100.0;
 const MIN_RTO: Duration = Duration::from_millis(500);
 const MAX_RTO: Duration = Duration::from_secs(10);
 const SYN_RTO: Duration = Duration::from_secs(1);
@@ -55,8 +73,9 @@ const KEEPALIVE: Duration = Duration::from_secs(29);
 const MAX_CONNS: usize = 4096;
 /// Packets in flight at once; far below half the sequence space.
 const MAX_FLIGHT: usize = 4096;
-/// Selective-ack mask size: 1024 packets (the extension's length is one byte).
-const SACK_BYTES: usize = 128;
+/// Selective-ack mask size: 2016 packets (the extension's length is one byte,
+/// and a multiple of 4).
+const SACK_BYTES: usize = 252;
 const TICK: Duration = Duration::from_millis(50);
 
 // ------------------------------------------------------------ wire format
@@ -392,6 +411,10 @@ struct Conn {
     /// When the most recently sent packet that has been acked went out.
     newest_acked: Option<Instant>,
     last_cut: Instant,
+    /// Recent packets, for the share that gets lost: how many were lost, and
+    /// how many there were (both fade out, see LOSS_SPAN).
+    lost_count: f64,
+    packet_count: f64,
     delay_base: DelayBase,
     recent_delay: VecDeque<u32>,
     /// Our measure of their packets' one-way delay, echoed back to them.
@@ -446,6 +469,8 @@ impl Conn {
             probed: false,
             newest_acked: None,
             last_cut: now,
+            lost_count: 0.0,
+            packet_count: LOSS_PRIOR,
             delay_base: DelayBase::default(),
             recent_delay: VecDeque::new(),
             reply_micro: 0,
@@ -518,8 +543,8 @@ impl Conn {
         if self.reorder.is_empty() && self.fin_seq.is_none() {
             return None;
         }
-        // Big enough for every packet our receive window can hold, so the
-        // sender always learns what arrived past a gap.
+        // Packets past the mask are held too; the sender hears of them once
+        // the gap closes.
         let base = self.ack_nr.wrapping_add(2);
         let mut mask = [0u8; SACK_BYTES];
         let mut top = 0;
@@ -675,7 +700,8 @@ impl Conn {
         if acked > 0 {
             self.on_delay(h.ts_diff, acked, window_before, tx.now);
         }
-        if lost {
+        self.count_loss(acked, lost);
+        if lost > 0 {
             self.on_loss(tx.now);
         }
 
@@ -690,12 +716,12 @@ impl Conn {
         }
     }
 
-    /// Returns bytes newly acked and whether a packet looks lost.
-    fn on_ack(&mut self, h: &Header, sack: Option<&[u8]>, now: Instant) -> (usize, bool) {
-        let Some(front) = self.flight.front() else { return (0, false) };
+    /// Returns bytes newly acked and how many packets look lost.
+    fn on_ack(&mut self, h: &Header, sack: Option<&[u8]>, now: Instant) -> (usize, usize) {
+        let Some(front) = self.flight.front() else { return (0, 0) };
         let oldest = front.seq;
         let mut acked = 0;
-        let mut lost = false;
+        let mut lost = 0;
         let mut sample = None;
         let mut progressed = false;
         // Cumulative ack: everything up to h.ack (ignore acks for packets
@@ -717,7 +743,7 @@ impl Conn {
                             p.resend = true;
                             p.fast_resent = true;
                             self.cur_window = self.cur_window.saturating_sub(p.data.len());
-                            lost = true;
+                            lost += 1;
                         }
                     }
                 }
@@ -745,17 +771,19 @@ impl Conn {
             }
             self.flight = keep;
             // A packet with three or more acked after it is lost: send it again.
-            let set_after = |seq: u16| (1..=bits as u16).filter(|d| is_set(seq.wrapping_add(*d))).count();
+            // That is every packet before the third-highest bit set.
+            let third = (0..bits).rev().filter(|&i| mask[i / 8] & (1 << (i % 8)) != 0).nth(2);
             for p in self.flight.iter_mut() {
                 let off = p.seq.wrapping_sub(base) as usize;
-                if off >= bits && p.seq != h.ack.wrapping_add(1) {
+                let Some(third) = third else { break };
+                if off >= third && p.seq != h.ack.wrapping_add(1) {
                     break;
                 }
-                if !p.resend && !p.fast_resent && set_after(p.seq) >= 3 {
+                if !p.resend && !p.fast_resent {
                     p.resend = true;
                     p.fast_resent = true;
                     self.cur_window = self.cur_window.saturating_sub(p.data.len());
-                    lost = true;
+                    lost += 1;
                 }
             }
         }
@@ -768,7 +796,7 @@ impl Conn {
                 if p.fast_resent && !p.resend && p.sent_at + reorder < newest {
                     p.resend = true;
                     self.cur_window = self.cur_window.saturating_sub(p.data.len());
-                    lost = true;
+                    lost += 1;
                 }
             }
         }
@@ -816,11 +844,12 @@ impl Conn {
         while self.recent_delay.len() > 3 {
             self.recent_delay.pop_front();
         }
-        let delay = *self.recent_delay.iter().min().unwrap() as f64;
+        let delay = self.queue_delay().unwrap_or(0.0);
         let acked = acked as f64;
         let window_factor = acked.min(self.cwnd) / self.cwnd.max(acked);
         let delay_factor = (TARGET - delay) / TARGET;
-        let linear = GAIN * window_factor * delay_factor;
+        let most = if delay < ROOM { GAIN.max(self.cwnd * GAIN_SHARE) } else { GAIN };
+        let linear = most * window_factor * delay_factor;
         if delay >= TARGET && self.slow_start {
             self.ssthresh = self.cwnd / 2.0;
             self.slow_start = false;
@@ -842,15 +871,41 @@ impl Conn {
         self.cwnd = (self.cwnd + gain).clamp(MIN_CWND, MAX_CWND);
     }
 
+    /// How long packets have been waiting in queues on the way, lately.
+    /// None until they have told us.
+    fn queue_delay(&self) -> Option<f64> {
+        self.recent_delay.iter().min().map(|&d| d as f64)
+    }
+
+    /// Keep track of the share of packets that gets lost.
+    fn count_loss(&mut self, acked: usize, lost: usize) {
+        self.lost_count += lost as f64;
+        self.packet_count += acked as f64 / PAYLOAD as f64 + lost as f64;
+        if self.packet_count > LOSS_SPAN {
+            let fade = LOSS_SPAN / self.packet_count;
+            self.lost_count *= fade;
+            self.packet_count = LOSS_SPAN;
+        }
+    }
+
+    /// Packets were lost. A full line shows as a queue building up, or (where
+    /// the router keeps no queue) as many losses at once: slow down then. A
+    /// loss here and there on a line with room to spare is just sent again.
     fn on_loss(&mut self, now: Instant) {
         // Cut once per round trip, however many packets that round lost.
         let rtt = Duration::from_micros(self.srtt as u64).max(Duration::from_millis(100));
-        if now.duration_since(self.last_cut) >= rtt {
-            self.cwnd = (self.cwnd / 2.0).max(MIN_CWND);
-            self.ssthresh = self.cwnd;
-            self.slow_start = false;
-            self.last_cut = now;
+        let just_cut = now.duration_since(self.last_cut) < rtt && !self.slow_start;
+        let queueing = self.queue_delay().is_none_or(|d| d >= ROOM);
+        if just_cut || (!queueing && self.lost_count <= self.packet_count * LOSS_OK) {
+            return;
         }
+        self.cwnd = (self.cwnd * if queueing { 0.5 } else { CUT }).max(MIN_CWND);
+        self.ssthresh = self.cwnd;
+        self.slow_start = false;
+        self.last_cut = now;
+        // The next cut needs new evidence.
+        self.lost_count = 0.0;
+        self.packet_count = LOSS_PRIOR;
     }
 
     fn on_data(&mut self, seq: u16, payload: &[u8], fin: bool) {
@@ -1262,6 +1317,46 @@ mod tests {
         assert_eq!(d.base(), Some(u32::MAX - 10));
         d.add(1, u32::MAX - 20);
         assert_eq!(d.base(), Some(u32::MAX - 20));
+    }
+
+    fn connected(cwnd: f64, delay: u32) -> (Conn, Instant) {
+        let start = Instant::now();
+        let mut c = Conn::new("127.0.0.1:1".parse().unwrap(), 1, 2, true, start);
+        c.state = State::Connected;
+        c.cwnd = cwnd;
+        c.slow_start = false;
+        c.srtt = 60_000.0;
+        c.recent_delay.push_back(delay);
+        (c, start + Duration::from_secs(1))
+    }
+
+    #[test]
+    fn stray_losses_dont_slow_it_down() {
+        let (mut c, now) = connected(1e6, 1000);
+        for i in 0..50 {
+            c.count_loss(100 * PAYLOAD, 1); // 1%
+            c.on_loss(now + Duration::from_secs(i));
+        }
+        assert_eq!(c.cwnd, 1e6);
+    }
+
+    #[test]
+    fn a_full_line_slows_it_down() {
+        // Many losses at once, no queue: cut, but once per round trip.
+        let (mut c, now) = connected(1e6, 1000);
+        c.count_loss(500 * PAYLOAD, 50);
+        c.on_loss(now);
+        assert_eq!(c.cwnd, 1e6 * CUT);
+        c.count_loss(500 * PAYLOAD, 50);
+        c.on_loss(now + Duration::from_millis(10));
+        assert_eq!(c.cwnd, 1e6 * CUT);
+        c.on_loss(now + Duration::from_millis(200));
+        assert!(c.cwnd < 1e6 * CUT);
+        // A queue on the way: one loss is enough.
+        let (mut c, now) = connected(1e6, TARGET as u32);
+        c.count_loss(500 * PAYLOAD, 1);
+        c.on_loss(now);
+        assert_eq!(c.cwnd, 1e6 * 0.5);
     }
 
     /// Two endpoints on loopback; each drops one packet in `lose` on the

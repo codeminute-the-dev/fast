@@ -124,22 +124,52 @@ async fn tcp(addr: SocketAddr) -> Result<TcpStream, String> {
     Ok(stream)
 }
 
-/// Reach the peer: TCP first, and uTP if TCP fails and `utp` is given.
-/// Once TCP has failed, later dials (the plain retry) go straight to uTP.
-async fn dial(addr: SocketAddr, utp: Option<&Utp>, tcp_failed: &mut bool) -> Result<Transport, String> {
-    if !*tcp_failed {
-        match tcp(addr).await {
-            Ok(s) => return Ok(Transport::Tcp(s)),
-            Err(e) if utp.is_none() => return Err(e),
-            Err(_) => *tcp_failed = true,
-        }
-    }
-    let Some(u) = utp else { return Err("connect failed".to_string()) };
-    match tokio::time::timeout(Duration::from_secs(4), u.connect(addr)).await {
+/// How long TCP gets before uTP is tried next to it.
+const TCP_HEAD_START: Duration = Duration::from_secs(2);
+
+async fn utp_dial(addr: SocketAddr, utp: &Utp) -> Result<Transport, String> {
+    match tokio::time::timeout(Duration::from_secs(4), utp.connect(addr)).await {
         Ok(Ok(s)) => Ok(Transport::Utp(s)),
         Ok(Err(e)) => Err(format!("TCP and uTP failed: {e}")),
         Err(_) => Err("TCP and uTP connects timed out".to_string()),
     }
+}
+
+/// Reach the peer: TCP first, and uTP (if `utp` is given) as soon as TCP
+/// fails, or next to it when TCP gets no answer. Many peers behind a router
+/// or firewall can only be reached over uTP.
+/// Once TCP has failed, later dials (the plain retry) go straight to uTP.
+async fn dial(addr: SocketAddr, utp: Option<&Utp>, tcp_failed: &mut bool) -> Result<Transport, String> {
+    let Some(u) = utp else { return tcp(addr).await.map(Transport::Tcp) };
+    if !*tcp_failed {
+        let mut by_tcp = std::pin::pin!(tcp(addr));
+        match tokio::time::timeout(TCP_HEAD_START, &mut by_tcp).await {
+            Ok(Ok(s)) => return Ok(Transport::Tcp(s)),
+            Ok(Err(_)) => {}
+            Err(_) => {
+                let mut by_utp = std::pin::pin!(utp_dial(addr, u));
+                tokio::select! {
+                    biased;
+                    r = &mut by_tcp => match r {
+                        Ok(s) => return Ok(Transport::Tcp(s)),
+                        Err(_) => {
+                            *tcp_failed = true;
+                            return by_utp.await;
+                        }
+                    },
+                    r = &mut by_utp => match r {
+                        Ok(s) => {
+                            *tcp_failed = true;
+                            return Ok(s);
+                        }
+                        Err(_) => return by_tcp.await.map(Transport::Tcp),
+                    },
+                }
+            }
+        }
+        *tcp_failed = true;
+    }
+    utp_dial(addr, u).await
 }
 
 /// Outgoing connection. With encryption on, the BitTorrent handshake goes

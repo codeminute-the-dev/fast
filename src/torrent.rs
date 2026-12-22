@@ -555,8 +555,6 @@ struct Candidate {
     failures: u32,
     next_try: Instant,
     busy: bool,
-    /// PEX says it talks uTP.
-    utp: bool,
 }
 
 struct TrackerSt {
@@ -1621,19 +1619,15 @@ impl Torrent {
     // ---------------------------------------------------------- peers
 
     fn add_candidates(&mut self, addrs: Vec<SocketAddr>, source: Source) {
-        self.add_candidates_flagged(addrs.into_iter().map(|a| (a, false)).collect(), source);
-    }
-
-    fn add_candidates_flagged(&mut self, addrs: Vec<(SocketAddr, bool)>, source: Source) {
         let now = Instant::now();
-        for (a, utp) in addrs {
+        for a in addrs {
             if a.port() == 0 || a.ip().is_unspecified() || a.ip().is_multicast() || self.banned.contains(&a.ip()) {
                 continue;
             }
             if self.candidates.len() >= MAX_CANDIDATES {
                 break;
             }
-            self.candidates.entry(a).or_insert(Candidate { source, failures: 0, next_try: now, busy: false, utp }).utp |= utp;
+            self.candidates.entry(a).or_insert(Candidate { source, failures: 0, next_try: now, busy: false });
         }
     }
 
@@ -1653,25 +1647,24 @@ impl Torrent {
             return;
         }
         let now = Instant::now();
-        let mut ready: Vec<(u32, SocketAddr, bool)> = self
+        let mut ready: Vec<(u32, SocketAddr)> = self
             .candidates
             .iter()
             .filter(|(_, c)| !c.busy && c.next_try <= now)
-            .map(|(a, c)| (c.failures, *a, c.utp))
+            .map(|(a, c)| (c.failures, *a))
             .collect();
         ready.shuffle(&mut rand::thread_rng());
         ready.sort_by_key(|r| r.0);
         let ours = Handshake::ours(self.info_hash, self.shared.peer_id);
         let utp = self.shared.utp.as_ref().filter(|u| u.enabled());
-        for (failures, addr, says_utp) in ready.into_iter().take(room) {
+        for (_, addr) in ready.into_iter().take(room) {
             let key = self.shared.next_key();
             if let Some(c) = self.candidates.get_mut(&addr) {
                 c.busy = true;
             }
             self.connecting.insert(key, (addr, false, ConnSlot::new(&self.shared)));
-            // TCP first (it is the faster of the two); uTP when TCP fails,
-            // for peers known to speak it and on retries.
-            let utp = utp.filter(|_| says_utp || failures > 0).cloned();
+            // TCP first; uTP when that fails.
+            let utp = utp.cloned();
             tokio::spawn(peer::connect(key, addr, ours.clone(), self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, utp));
         }
     }
@@ -2404,21 +2397,14 @@ impl Torrent {
                     return;
                 }
                 let Ok((v, _)) = bencode::decode_prefix(&payload) else { return };
-                let mut addrs: Vec<(SocketAddr, bool)> = vec![];
-                // One flags byte per peer; 0x04 means it supports uTP.
-                let flagged = |list: Vec<SocketAddr>, flags: Option<&[u8]>| -> Vec<(SocketAddr, bool)> {
-                    list.into_iter()
-                        .enumerate()
-                        .map(|(i, a)| (a, flags.and_then(|f| f.get(i)).is_some_and(|f| f & PEX_UTP != 0)))
-                        .collect()
-                };
+                let mut addrs: Vec<SocketAddr> = vec![];
                 if let Some(b) = v.bytes("added") {
-                    addrs.extend(flagged(tracker::parse_compact_v4(b).take(100).collect(), v.bytes("added.f")));
+                    addrs.extend(tracker::parse_compact_v4(b).take(100));
                 }
                 if let Some(b) = v.bytes("added6") {
-                    addrs.extend(flagged(tracker::parse_compact_v6(b).take(100).collect(), v.bytes("added6.f")));
+                    addrs.extend(tracker::parse_compact_v6(b).take(100));
                 }
-                self.add_candidates_flagged(addrs, Source::Pex);
+                self.add_candidates(addrs, Source::Pex);
             }
             _ => {}
         }
