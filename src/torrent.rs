@@ -8,6 +8,7 @@ use crate::dht::Dht;
 use crate::fastproto;
 use crate::metainfo::{self, Hash, Info, hex, sha1};
 use crate::peer::{self, Limits, PeerEvent, PeerKey};
+use crate::punch;
 use crate::storage::Storage;
 use crate::tracker::{self, Event};
 use crate::upload::Out;
@@ -30,6 +31,22 @@ const MAX_CANDIDATES: usize = 1500;
 const MAX_WEB_SEEDS_BUSY: usize = 8;
 /// Bytes per web seed request: consecutive pieces fetched in one HTTP range.
 const WEB_SEED_RUN: u64 = 4 << 20;
+/// Dials one torrent may have under way, and how many it starts at a time.
+const DIALS: usize = 30;
+const DIALS_AT_ONCE: usize = 15;
+/// The same for a download that has few peers yet. Most addresses a swarm
+/// hands out are dead, and each holds a dial for seconds before it gives up,
+/// so finding the live ones quickly takes many dials side by side.
+const DIALS_HUNGRY: usize = 100;
+const DIALS_HUNGRY_AT_ONCE: usize = 50;
+/// With no peers and at most this many addresses, each is dialed again soon.
+const LONELY: usize = 8;
+const LONELY_RETRY: Duration = Duration::from_secs(18);
+/// A download with fewer peers than this dials faster.
+const HUNGRY_BELOW: usize = 30;
+/// Endgame: with this few blocks left, each may be asked of this many peers.
+const LAST_BLOCKS: usize = 256;
+const LAST_COPIES: u8 = 4;
 const METADATA_PIECE: usize = 16 * 1024;
 /// Requests we take from one connection ("reqq" in our extension handshake).
 const REQQ: usize = 500;
@@ -432,6 +449,8 @@ struct Meter {
     idx: usize,
     cur: u64,
     rate: u64,
+    /// The last full second.
+    last: u64,
 }
 
 impl Meter {
@@ -440,9 +459,16 @@ impl Meter {
     }
     fn tick(&mut self) {
         self.buckets[self.idx] = self.cur;
+        self.last = self.cur;
         self.cur = 0;
         self.idx = (self.idx + 1) % self.buckets.len();
         self.rate = self.buckets.iter().sum::<u64>() / self.buckets.len() as u64;
+    }
+    /// The speed as far as it is known right now: the average, or the last
+    /// second or the one under way when they are already past it. The average
+    /// takes five seconds to catch up with a connection that just started.
+    fn quick(&self) -> u64 {
+        self.rate.max(self.last).max(self.cur)
     }
 }
 
@@ -466,6 +492,14 @@ struct Peer {
     peer_interested: bool,
     has: Bitfield,
     has_raw: Option<Vec<u8>>,
+    /// They said they have everything before we knew what that is.
+    has_all_raw: bool,
+    /// Both sides speak the Fast Extension (BEP 6).
+    fast_ext: bool,
+    /// Pieces they let us fetch while choked.
+    allowed: Vec<u32>,
+    /// The size of the metadata, as they told it.
+    meta_size: Option<usize>,
     haves_pending: Vec<u32>,
     requests: HashSet<(u32, u32)>,
     last_block: Instant,
@@ -476,6 +510,9 @@ struct Peer {
     uploaded: u64,
     ut_metadata: Option<u8>,
     ut_pex: Option<u8>,
+    ut_holepunch: Option<u8>,
+    /// Hole punching messages from them this minute.
+    punches: u32,
     /// Their id for the fasT protocol extension: a fellow fasT client.
     fast: Option<u8>,
     /// They are a fasT client that takes chat requests.
@@ -520,7 +557,7 @@ impl Peer {
         if self.snubbed {
             return 2;
         }
-        (16 + (self.down.rate / BLOCK as u64) as usize * 2).min(400).min(self.reqq)
+        (16 + (self.down.quick() / BLOCK as u64) as usize * 2).min(400).min(self.reqq)
     }
     /// PEX flags for this peer: encryption, seed, uTP, reachable.
     fn pex_flags(&self) -> u8 {
@@ -533,6 +570,9 @@ impl Peer {
         }
         if self.utp {
             f |= PEX_UTP;
+        }
+        if self.ut_holepunch.is_some() {
+            f |= punch::PEX_FLAG;
         }
         if !self.incoming {
             f |= 0x10;
@@ -555,6 +595,8 @@ struct Candidate {
     failures: u32,
     next_try: Instant,
     busy: bool,
+    /// A peer connected to it that can help us punch a hole (see `punch`).
+    relay: Option<PeerKey>,
 }
 
 struct TrackerSt {
@@ -743,17 +785,23 @@ impl Picker {
         }
         // 3. Endgame: ask for blocks others are already fetching.
         if endgame {
+            // Two copies at most, more for the very last blocks: there one
+            // slow peer holds up the whole download.
+            let left: usize = self.partial.values().map(|p| p.blocks.len() - p.received).sum();
+            let limits: &[u8] = if left <= LAST_BLOCKS { &[2, LAST_COPIES] } else { &[2] };
             let mut found = None;
-            'outer: for (&i, p) in self.partial.iter_mut() {
-                if !has.get(i as usize) {
-                    continue;
-                }
-                for j in 0..p.blocks.len() {
-                    let b = p.blocks[j];
-                    if b != RECEIVED && b < 2 && !mine.contains(&(i, j as u32 * BLOCK)) {
-                        p.set(j, b + 1);
-                        found = Some((i, j, p.size));
-                        break 'outer;
+            'outer: for &limit in limits {
+                for (&i, p) in self.partial.iter_mut() {
+                    if !has.get(i as usize) {
+                        continue;
+                    }
+                    for j in 0..p.blocks.len() {
+                        let b = p.blocks[j];
+                        if b != RECEIVED && b < limit && !mine.contains(&(i, j as u32 * BLOCK)) {
+                            p.set(j, b + 1);
+                            found = Some((i, j, p.size));
+                            break 'outer;
+                        }
                     }
                 }
             }
@@ -944,6 +992,11 @@ pub struct Torrent {
     resume: Option<Resume>,
     dirty: bool,
     endgame: bool,
+    /// Blocks came free (or endgame began): offer them to every peer on the
+    /// next tick, as idle ones only ask when something happens to them.
+    refill: bool,
+    /// Peers we can fetch from right now, as of the last tick.
+    senders: usize,
     magnet_name: Option<String>,
     queued: bool,
     forced: bool,
@@ -1059,6 +1112,8 @@ pub fn spawn(source: Source0, save_dir: PathBuf, shared: Arc<Shared>, resume: Op
         resume,
         dirty: true,
         endgame: false,
+        refill: false,
+        senders: 0,
         magnet_name: None,
         queued: false,
         slow_since: None,
@@ -1219,6 +1274,9 @@ impl Torrent {
         // Peers that told us what they have before we knew the piece count.
         for p in self.peers.values_mut() {
             let mut has = Bitfield::from_bytes(p.has_raw.as_deref().unwrap_or(&[]), n);
+            if std::mem::take(&mut p.has_all_raw) {
+                (0..n).for_each(|i| has.set(i));
+            }
             for &i in &p.haves_pending {
                 has.set(i as usize);
             }
@@ -1287,16 +1345,31 @@ impl Torrent {
             waiting.store(false, Ordering::Relaxed);
             let _ = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                let mut have = Bitfield::new(n);
-                for i in 0..n {
-                    if tx.is_closed() {
-                        return;
+                // A few threads side by side, taking pieces in order: one
+                // core hashes slower than an SSD reads.
+                let threads = std::thread::available_parallelism().map_or(1, |c| c.get() / 2).clamp(1, 4);
+                let next = AtomicUsize::new(0);
+                let have = std::sync::Mutex::new(Bitfield::new(n));
+                std::thread::scope(|s| {
+                    for _ in 0..threads {
+                        s.spawn(|| {
+                            loop {
+                                let i = next.fetch_add(1, Ordering::Relaxed);
+                                if i >= n || tx.is_closed() {
+                                    return;
+                                }
+                                if storage.check_piece(i) {
+                                    have.lock().unwrap().set(i);
+                                }
+                                progress.fetch_add(1, Ordering::Relaxed);
+                            }
+                        });
                     }
-                    if storage.check_piece(i) {
-                        have.set(i);
-                    }
-                    progress.store(i + 1, Ordering::Relaxed);
+                });
+                if tx.is_closed() {
+                    return;
                 }
+                let have = have.into_inner().unwrap();
                 storage.close_all();
                 let _ = tx.send(TorrentMsg::CheckDone { generation, have });
             })
@@ -1325,6 +1398,7 @@ impl Torrent {
             self.update_interest(k);
         }
         self.dirty = true;
+        self.connect_more();
     }
 
     /// Stop with a clear message if the rest of the download won't fit.
@@ -1457,7 +1531,10 @@ impl Torrent {
                 let limits = self.limits.clone();
                 tokio::spawn(peer::accept(key, stream, handshake, ours, tx, limits));
             }
-            TorrentMsg::AddPeers(addrs, source) => self.add_candidates(addrs, source),
+            TorrentMsg::AddPeers(addrs, source) => {
+                self.add_candidates(addrs, source);
+                self.connect_more();
+            }
             TorrentMsg::Pause => {
                 if !self.paused {
                     let was = self.active();
@@ -1627,7 +1704,7 @@ impl Torrent {
             if self.candidates.len() >= MAX_CANDIDATES {
                 break;
             }
-            self.candidates.entry(a).or_insert(Candidate { source, failures: 0, next_try: now, busy: false });
+            self.candidates.entry(a).or_insert(Candidate { source, failures: 0, next_try: now, busy: false, relay: None });
         }
     }
 
@@ -1636,13 +1713,18 @@ impl Torrent {
             return;
         }
         let max = self.shared.per_torrent_cap(self.complete());
-        let active = self.peers.len() + self.connecting.len();
-        if active >= max || self.connecting.len() >= 30 {
+        // A dial is not a peer yet, and few become one while we look for the
+        // first: counted in full they would use up the room for real ones.
+        let dialing = if !self.complete() && self.peers.len() < HUNGRY_BELOW { self.connecting.len() / 4 } else { self.connecting.len() };
+        let active = self.peers.len() + dialing;
+        let hungry = !self.complete() && self.peers.len() < HUNGRY_BELOW;
+        let (dials, at_once) = if hungry { (DIALS_HUNGRY, DIALS_HUNGRY_AT_ONCE) } else { (DIALS, DIALS_AT_ONCE) };
+        if active >= max || self.connecting.len() >= dials {
             return;
         }
         let global = self.shared.max_conns().saturating_sub(self.shared.conns.load(Ordering::Relaxed));
         let half = self.shared.max_half_open().saturating_sub(self.shared.half_open.load(Ordering::Relaxed));
-        let room = (max - active).min(15).min(global).min(half);
+        let room = (max - active).min(at_once).min(dials - self.connecting.len()).min(global).min(half);
         if room == 0 {
             return;
         }
@@ -1665,7 +1747,7 @@ impl Torrent {
             self.connecting.insert(key, (addr, false, ConnSlot::new(&self.shared)));
             // TCP first; uTP when that fails.
             let utp = utp.cloned();
-            tokio::spawn(peer::connect(key, addr, ours.clone(), self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, utp));
+            tokio::spawn(peer::connect(key, addr, ours.clone(), self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, utp, false));
         }
     }
 
@@ -1697,6 +1779,7 @@ impl Torrent {
                 chats.note(self.info_hash, &format!("{} disconnected.", crate::chat::who(&p.chat_name, &p.addr)));
             }
         }
+        self.refill |= !p.requests.is_empty();
         for &(i, b) in &p.requests {
             self.picker.release(i, b);
         }
@@ -1794,7 +1877,7 @@ impl Torrent {
             self.connecting.insert(key, (addr, false, ConnSlot::new(&self.shared)));
             self.lane_dials.insert(key, id);
             let ours = Handshake::ours(self.info_hash, self.shared.peer_id);
-            tokio::spawn(peer::connect(key, addr, ours, self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, None));
+            tokio::spawn(peer::connect(key, addr, ours, self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, None, false));
         }
     }
 
@@ -1852,6 +1935,10 @@ impl Torrent {
                     peer_interested: false,
                     has: Bitfield::new(n),
                     has_raw: None,
+                    has_all_raw: false,
+                    fast_ext: handshake.supports_fast(),
+                    allowed: vec![],
+                    meta_size: None,
                     haves_pending: vec![],
                     requests: HashSet::new(),
                     last_block: Instant::now(),
@@ -1862,6 +1949,8 @@ impl Torrent {
                     uploaded: 0,
                     ut_metadata: None,
                     ut_pex: None,
+                    ut_holepunch: None,
+                    punches: 0,
                     fast: None,
                     chat_ok: false,
                     chat: crate::chat::State::None,
@@ -1877,11 +1966,22 @@ impl Torrent {
                     lane_retry: None,
                     _slot: slot,
                 };
+                let have = if self.phase == Phase::Ready { self.picker.have.count() } else { 0 };
+                if p.fast_ext && have == 0 {
+                    p.send(Message::HaveNone);
+                } else if p.fast_ext && self.picker.have.all() {
+                    p.send(Message::HaveAll);
+                } else if have > 0 {
+                    p.send(Message::Bitfield(self.picker.have.as_bytes().to_vec()));
+                }
                 if handshake.supports_extensions() {
                     let mut m = dict().put("ut_metadata", UT_METADATA as i64).put(fastproto::NAME, fastproto::OUR_ID as i64);
                     let private = self.info.as_ref().is_some_and(|i| i.private);
                     if !private {
                         m = m.put("ut_pex", UT_PEX as i64);
+                        if self.shared.utp.as_ref().is_some_and(|u| u.enabled()) {
+                            m = m.put(punch::NAME, punch::OUR_ID as i64);
+                        }
                     }
                     let mut hs = dict()
                         .put("m", m)
@@ -1893,9 +1993,6 @@ impl Torrent {
                         hs = hs.put("metadata_size", info.raw.len());
                     }
                     p.send_ext(0, &hs.build(), &[]);
-                }
-                if self.phase == Phase::Ready && self.picker.have.count() > 0 {
-                    p.send(Message::Bitfield(self.picker.have.as_bytes().to_vec()));
                 }
                 if handshake.supports_dht() && self.shared.dht.is_some() {
                     p.send(Message::Port(self.shared.listen_port));
@@ -1910,10 +2007,18 @@ impl Torrent {
                         main.lane_retry = Some(Instant::now() + Duration::from_secs(120));
                     }
                 } else if let Some((addr, _, _slot)) = self.connecting.remove(&k) {
+                    self.ask_relay(addr);
+                    // Hardly anyone around: keep calling, often enough that
+                    // our router still remembers the last call when theirs
+                    // comes in. When both do this over uTP they get through
+                    // to each other without anybody's help.
+                    let lonely = self.peers.is_empty() && self.candidates.len() <= LONELY;
                     if let Some(c) = self.candidates.get_mut(&addr) {
                         c.busy = false;
                         c.failures += 1;
-                        if c.failures > 4 {
+                        if lonely && c.failures < 200 {
+                            c.next_try = Instant::now() + LONELY_RETRY;
+                        } else if c.failures > 4 {
                             self.candidates.remove(&addr);
                         } else {
                             c.next_try = Instant::now() + Duration::from_secs(30 << c.failures);
@@ -1941,6 +2046,7 @@ impl Torrent {
                 let p = self.peers.get_mut(&k).unwrap();
                 p.peer_choking = true;
                 let reqs: Vec<(u32, u32)> = p.requests.drain().collect();
+                self.refill |= !reqs.is_empty();
                 for (i, b) in reqs {
                     self.picker.release(i, b);
                 }
@@ -1992,10 +2098,13 @@ impl Torrent {
                 }
                 self.fill_requests(k);
             }
-            Message::Bitfield(bytes) => {
+            Message::Bitfield(_) | Message::HaveAll | Message::HaveNone => {
                 let p = self.peers.get_mut(&k).unwrap();
                 if self.info.is_none() {
-                    p.has_raw = Some(bytes);
+                    p.has_all_raw = m == Message::HaveAll;
+                    if let Message::Bitfield(bytes) = m {
+                        p.has_raw = Some(bytes);
+                    }
                     return;
                 }
                 let counts = !p.lane;
@@ -2004,7 +2113,15 @@ impl Torrent {
                         self.picker.avail_sub(i);
                     }
                 }
-                p.has = Bitfield::from_bytes(&bytes, self.picker.num);
+                p.has = match m {
+                    Message::Bitfield(bytes) => Bitfield::from_bytes(&bytes, self.picker.num),
+                    Message::HaveAll => {
+                        let mut b = Bitfield::new(self.picker.num);
+                        (0..self.picker.num).for_each(|i| b.set(i));
+                        b
+                    }
+                    _ => Bitfield::new(self.picker.num),
+                };
                 if counts {
                     for i in p.has.iter_set() {
                         self.picker.avail_add(i);
@@ -2014,6 +2131,23 @@ impl Torrent {
                     return;
                 }
                 self.update_interest(k);
+            }
+            Message::Reject { index, begin, .. } => {
+                let p = self.peers.get_mut(&k).unwrap();
+                if p.requests.remove(&(index, begin)) {
+                    p.allowed.retain(|&i| i != index);
+                    self.picker.release(index, begin);
+                    // On the next tick, not now: a peer that refuses
+                    // everything mustn't get us into a loop.
+                    self.refill = true;
+                }
+            }
+            Message::AllowedFast(i) => {
+                let p = self.peers.get_mut(&k).unwrap();
+                if p.fast_ext && (i as usize) < self.picker.num && p.allowed.len() < 32 && !p.allowed.contains(&i) {
+                    p.allowed.push(i);
+                    self.fill_requests(k);
+                }
             }
             Message::Request { index, begin, length } => self.on_request(k, index, begin, length),
             Message::Piece { index, begin, data } => self.on_block(k, index, begin, data),
@@ -2059,16 +2193,40 @@ impl Torrent {
         if !self.active() || self.phase != Phase::Ready || self.info.is_none() {
             return;
         }
+        // Under a speed limit, only ask for what a few seconds of it can take.
+        // Otherwise every peer sends the start of a piece of its own and
+        // it takes long until any of them is whole.
+        let share = match self.limits.down_limit() {
+            0 => usize::MAX,
+            limit => {
+                let senders = self.senders.max(1) as u64;
+                ((limit * 4 / BLOCK as u64 / senders) as usize).max(2)
+            }
+        };
         let Some(p) = self.peers.get_mut(&k) else { return };
-        if p.peer_choking || !p.am_interested {
+        if !p.am_interested || (p.peer_choking && p.allowed.is_empty()) {
             return;
         }
-        let target = if self.endgame { p.queue_target().min(32) } else { p.queue_target() };
-        while p.requests.len() < target {
-            match self.picker.pick(&p.has, &p.requests, self.endgame) {
+        // Choked: only the pieces they let us have anyway.
+        let mut only = None;
+        if p.peer_choking {
+            let mut b = Bitfield::new(self.picker.num);
+            for &i in p.allowed.iter().filter(|&&i| p.has.get(i as usize)) {
+                b.set(i as usize);
+            }
+            only = Some(b);
+        }
+        let target = p.queue_target().min(share);
+        while p.requests.len() < if self.endgame { target.min(32) } else { target } {
+            match self.picker.pick(only.as_ref().unwrap_or(&p.has), &p.requests, self.endgame) {
                 Some((index, begin, length)) => {
                     p.requests.insert((index, begin));
                     p.send(Message::Request { index, begin, length });
+                }
+                // Nothing left to start: endgame, without waiting for the tick.
+                None if !self.endgame && self.picker.need.count() > 0 && self.picker.all_started() => {
+                    self.endgame = true;
+                    self.refill = true;
                 }
                 None => break,
             }
@@ -2077,6 +2235,12 @@ impl Torrent {
 
     fn on_request(&mut self, k: PeerKey, index: u32, begin: u32, length: u32) {
         let (Some(storage), Some(p)) = (self.storage.clone(), self.peers.get_mut(&k)) else { return };
+        // More than the requests we said we take (reqq), still waiting for
+        // the sender: it isn't keeping up with them, so drop this one.
+        if p.queued.load(Ordering::Relaxed) >= MAX_QUEUED {
+            return;
+        }
+        p.queued.fetch_add(1, Ordering::Relaxed);
         if p.am_choking
             || self.phase != Phase::Ready
             || !self.picker.have.get(index as usize)
@@ -2084,15 +2248,10 @@ impl Torrent {
             || length > 128 * 1024
             || begin as u64 + length as u64 > self.picker.piece_size(index) as u64
         {
-            return;
-        }
-        // More than the requests we said we take (reqq), still waiting for
-        // the sender: it isn't keeping up with them, so drop this one.
-        if p.queued.load(Ordering::Relaxed) >= MAX_QUEUED {
+            let _ = p.tx.send(Out::Refuse { index, begin, length });
             return;
         }
         // The connection reads it from disk when its turn to go comes.
-        p.queued.fetch_add(1, Ordering::Relaxed);
         let _ = p.tx.send(Out::Serve { storage, index, begin, length });
     }
 
@@ -2289,6 +2448,7 @@ impl Torrent {
             return;
         }
         if !ok {
+            self.refill = true;
             for ip in contributors {
                 let n = self.hashfails.entry(ip).or_insert(0);
                 *n += 1;
@@ -2350,6 +2510,7 @@ impl Torrent {
                 if let Some(m) = v.get("m") {
                     p.ut_metadata = m.int("ut_metadata").filter(|i| (1..=255).contains(i)).map(|i| i as u8);
                     p.ut_pex = m.int("ut_pex").filter(|i| (1..=255).contains(i)).map(|i| i as u8);
+                    p.ut_holepunch = m.int(punch::NAME).filter(|i| (1..=255).contains(i)).map(|i| i as u8);
                     p.fast = m.int(fastproto::NAME).filter(|i| (1..=255).contains(i)).map(|i| i as u8);
                 }
                 p.chat_ok = p.fast.is_some() && v.get(fastproto::NAME).and_then(|f| f.int("chat")) == Some(1);
@@ -2375,6 +2536,9 @@ impl Torrent {
                     }
                 }
                 let size = v.int("metadata_size").filter(|s| *s > 0 && *s <= 16 << 20).map(|s| s as usize);
+                self.peers.get_mut(&k).unwrap().meta_size = size;
+                // A newcomer learns at once who else is here.
+                self.send_pex(Some(k));
                 if self.info.is_none() && self.peers[&k].ut_metadata.is_some() {
                     if let Some(size) = size {
                         if self.metafetch.as_ref().is_none_or(|m| m.size != size && m.pieces.iter().all(Option::is_none)) {
@@ -2405,6 +2569,25 @@ impl Torrent {
                     addrs.extend(tracker::parse_compact_v6(b).take(100));
                 }
                 self.add_candidates(addrs, Source::Pex);
+                // Those they say can be reached by hole punching: this peer can help.
+                // Except when it sees us at an address nobody can call: other
+                // clients pass on the one our TCP call to them came from.
+                let p = &self.peers[&k];
+                if p.ut_holepunch.is_some() && (p.fast.is_some() || p.utp || p.incoming) {
+                    let v4 = tracker::parse_compact_v4(v.bytes("added").unwrap_or(&[])).zip(v.bytes("added.f").unwrap_or(&[]));
+                    let v6 = tracker::parse_compact_v6(v.bytes("added6").unwrap_or(&[])).zip(v.bytes("added6.f").unwrap_or(&[]));
+                    for (a, _) in v4.chain(v6).filter(|(_, f)| **f & punch::PEX_FLAG != 0) {
+                        if let Some(c) = self.candidates.get_mut(&a) {
+                            c.relay = Some(k);
+                        }
+                    }
+                }
+                self.connect_more();
+            }
+            punch::OUR_ID => {
+                if let Some(m) = punch::Msg::decode(&payload) {
+                    self.on_punch(k, m);
+                }
             }
             _ => {}
         }
@@ -2588,7 +2771,7 @@ impl Torrent {
             if mf.pieces[i].is_some() {
                 continue;
             }
-            if mf.requested[i].is_some_and(|t| now.duration_since(t) < Duration::from_secs(10)) {
+            if mf.requested[i].is_some_and(|t| now.duration_since(t) < Duration::from_secs(3)) {
                 continue;
             }
             p.send_ext(ext, &dict().put("msg_type", 0i64).put("piece", i).build(), &[]);
@@ -2654,12 +2837,75 @@ impl Torrent {
         }
     }
 
-    fn send_pex(&mut self) {
+    // ---------------------------------------------------------- hole punching
+
+    /// We couldn't reach `addr`: ask the peer that told us about it to have
+    /// both of us call each other at once.
+    fn ask_relay(&mut self, addr: SocketAddr) {
+        let Some(c) = self.candidates.get_mut(&addr) else { return };
+        let Some(relay) = c.relay.take() else { return };
+        if self.shared.utp.as_ref().is_none_or(|u| !u.enabled()) {
+            return;
+        }
+        if let Some((p, id)) = self.peers.get(&relay).and_then(|p| Some((p, p.ut_holepunch?))) {
+            p.send(Message::Extended { id, payload: punch::Msg::Rendezvous(addr).encode() });
+        }
+    }
+
+    fn on_punch(&mut self, k: PeerKey, m: punch::Msg) {
+        if self.info.as_ref().is_some_and(|i| i.private) {
+            return;
+        }
+        let Some(p) = self.peers.get_mut(&k) else { return };
+        p.punches += 1;
+        let Some(id) = p.ut_holepunch.filter(|_| p.punches <= punch::PER_MINUTE) else { return };
+        match m {
+            punch::Msg::Rendezvous(target) => {
+                // Where the asker can be called: over uTP that is the address
+                // we see, even behind a router that changes ports.
+                let from = |p: &Peer| if p.utp { Some(p.addr) } else { p.public_addr() };
+                let me = from(p);
+                let own = p.id;
+                let found = self.peers.values().find(|q| !q.lane && (q.addr == target || q.public_addr() == Some(target)));
+                let answer = match (found, me) {
+                    (None, _) => punch::Msg::failed(target, punch::Error::NotConnected),
+                    (Some(q), _) if q.id == own => punch::Msg::failed(target, punch::Error::NoSelf),
+                    (Some(q), Some(me)) if q.ut_holepunch.is_some() => {
+                        q.send(Message::Extended { id: q.ut_holepunch.unwrap(), payload: punch::Msg::Connect(me).encode() });
+                        // A fasT client calls whatever address we give; others
+                        // may expect the one they asked about.
+                        let to = if self.peers[&k].fast.is_some() { from(q).unwrap_or(target) } else { target };
+                        punch::Msg::Connect(to)
+                    }
+                    _ => punch::Msg::failed(target, punch::Error::NoSupport),
+                };
+                self.peers[&k].send(Message::Extended { id, payload: answer.encode() });
+            }
+            punch::Msg::Connect(addr) => {
+                let Some(utp) = self.shared.utp.clone().filter(|u| u.enabled()) else { return };
+                let usable = !addr.ip().is_unspecified() && !addr.ip().is_multicast() && !self.banned.contains(&addr.ip());
+                let known = self.peers.values().any(|q| q.addr == addr || q.public_addr() == Some(addr));
+                let room = self.peers.len() < self.shared.per_torrent_cap(self.complete()) + 10
+                    && self.shared.conns.load(Ordering::Relaxed) < self.shared.max_conns() + 20;
+                if !self.active() || self.phase == Phase::Checking || !usable || known || !room {
+                    return;
+                }
+                let key = self.shared.next_key();
+                self.connecting.insert(key, (addr, false, ConnSlot::new(&self.shared)));
+                let ours = Handshake::ours(self.info_hash, self.shared.peer_id);
+                tokio::spawn(peer::connect(key, addr, ours, self.peer_tx.clone(), self.limits.clone(), self.shared.encryption, Some(utp), true));
+            }
+            punch::Msg::Failed(..) => {}
+        }
+    }
+
+    /// Tell peers (all, or just one that is new) who else we are connected to.
+    fn send_pex(&mut self, only: Option<PeerKey>) {
         if self.info.as_ref().is_some_and(|i| i.private) {
             return;
         }
         let current: HashMap<SocketAddr, u8> = self.peers.values().filter_map(|p| Some((p.public_addr()?, p.pex_flags()))).collect();
-        for p in self.peers.values_mut().filter(|p| !p.lane) {
+        for (_, p) in self.peers.iter_mut().filter(|(k, p)| !p.lane && only.is_none_or(|o| o == **k)) {
             let Some(ext) = p.ut_pex else { continue };
             let own = p.public_addr();
             let added: Vec<SocketAddr> =
@@ -2714,7 +2960,7 @@ impl Torrent {
             downloaded: self.downloaded,
             left,
             event,
-            num_want: if event == Event::Stopped { 0 } else { 80 },
+            num_want: if event == Event::Stopped { 0 } else { 200 },
             key: u32::from_be_bytes(self.shared.peer_id[16..20].try_into().unwrap()),
         }
     }
@@ -2802,7 +3048,13 @@ impl Torrent {
         if self.info.as_ref().is_some_and(|i| i.private) {
             return;
         }
-        let every = if self.peers.len() < 15 && !self.complete() { 60 } else { 15 * 60 };
+        let every = if self.complete() || self.peers.len() >= 15 {
+            15 * 60
+        } else if self.candidates.is_empty() {
+            10 // nothing found at all: the DHT may only just be starting up
+        } else {
+            60
+        };
         if self.last_dht.is_some_and(|t| t.elapsed() < Duration::from_secs(every)) {
             return;
         }
@@ -2854,6 +3106,7 @@ impl Torrent {
                 self.check_space();
             }
         }
+        self.senders = self.peers.values().filter(|p| p.am_interested && !p.peer_choking).count();
         if self.active() {
             self.check_stalls();
             if self.phase == Phase::Ready {
@@ -2869,8 +3122,11 @@ impl Torrent {
             if self.ticks % 10 == 0 {
                 self.run_choker();
             }
+            if self.ticks % 60 == 0 {
+                self.peers.values_mut().for_each(|p| p.punches = 0);
+            }
             if self.ticks % 60 == 30 {
-                self.send_pex();
+                self.send_pex(None);
             }
             if self.ticks % 60 == 45 && self.picker.have.all() {
                 // Complete peers kept for a chat that has since ended.
@@ -2879,15 +3135,26 @@ impl Torrent {
                     self.drop_if_both_seeds(k);
                 }
             }
-            if self.ticks % 5 == 0 {
+            if self.ticks % 5 == 0 || std::mem::take(&mut self.refill) {
                 let keys: Vec<PeerKey> = self.peers.keys().copied().collect();
                 for k in keys {
                     self.update_interest(k);
                     self.fill_requests(k);
                 }
             }
-            if self.info.is_none() && self.ticks % 3 == 0 {
-                let keys: Vec<PeerKey> = self.peers.keys().copied().collect();
+            if self.info.is_none() {
+                if self.metafetch.is_none() {
+                    // What came last time was bad: start over, with the size
+                    // any one peer gives (the one before may have lied).
+                    let sizes: Vec<usize> = self.peers.values().filter(|p| p.ut_metadata.is_some()).filter_map(|p| p.meta_size).collect();
+                    if let Some(&size) = sizes.choose(&mut rand::thread_rng()) {
+                        let n = size.div_ceil(METADATA_PIECE);
+                        self.metafetch = Some(MetaFetch { size, pieces: vec![None; n], requested: vec![None; n] });
+                    }
+                }
+                // In any order, so a peer that never answers isn't asked again each time.
+                let mut keys: Vec<PeerKey> = self.peers.keys().copied().collect();
+                keys.shuffle(&mut rand::thread_rng());
                 for k in keys {
                     self.request_metadata(k);
                 }
@@ -2928,6 +3195,7 @@ impl Torrent {
                 self.picker.release(i, b);
             }
             // Other peers can now take those blocks.
+            self.refill = true;
         }
         for k in dead {
             self.drop_peer(k);
@@ -3400,9 +3668,19 @@ mod tests {
         let mut again: Vec<(u32, u32)> = std::iter::from_fn(|| p.pick(&has, &mine, false).map(|b| (b.0, b.1))).collect();
         again.sort();
         assert_eq!(again, vec![(17, 2 * BLOCK), (80, 0)]);
-        // Endgame: a second request for blocks already out, never a third.
+        // Endgame: a second request for blocks already out, not a third
+        // while there are this many.
         let extra = std::iter::from_fn(|| p.pick(&has, &mine, true)).count();
         assert_eq!(extra, 400);
+    }
+
+    #[test]
+    fn endgame_asks_more_peers_for_the_last_blocks() {
+        let mut p = picker(4, 4 * BLOCK);
+        let has = all(4);
+        let mine = HashSet::new();
+        assert_eq!(std::iter::from_fn(|| p.pick(&has, &mine, false)).count(), 16);
+        assert_eq!(std::iter::from_fn(|| p.pick(&has, &mine, true)).count(), 16 * (LAST_COPIES as usize - 1));
     }
 
     #[test]

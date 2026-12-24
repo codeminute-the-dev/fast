@@ -25,6 +25,8 @@ pub enum Out {
     Msg(Message),
     /// They asked for this block and may have it: send it when its turn comes.
     Serve { storage: Arc<Storage>, index: u32, begin: u32, length: u32 },
+    /// They asked for a block they can't have.
+    Refuse { index: u32, begin: u32, length: u32 },
     /// They no longer want this block.
     Cancel { index: u32, begin: u32, length: u32 },
 }
@@ -174,17 +176,30 @@ impl Sender {
         }
     }
 
+    /// Tell them a request won't be answered, if they understand that.
+    fn refuse(&mut self, index: u32, begin: u32, length: u32) {
+        if self.caps.rejects.load(Ordering::Relaxed) {
+            self.control.push_back(Message::Reject { index, begin, length });
+        }
+    }
+
     fn take(&mut self, o: Out, reading: &mut Option<Reading>) {
         match o {
             Out::Msg(Message::Choke) => {
                 // A choke drops everything they asked for (BEP 3).
-                self.wants.clear();
-                self.ready.clear();
+                self.control.push_back(Message::Choke);
+                for b in std::mem::take(&mut self.ready) {
+                    self.refuse(b.index, b.begin, b.len as u32);
+                }
                 self.ready_bytes = 0;
                 if let Some(r) = reading {
-                    r.wants.clear();
+                    for (begin, length) in std::mem::take(&mut r.wants) {
+                        self.refuse(r.index, begin, length);
+                    }
                 }
-                self.control.push_back(Message::Choke);
+                for w in std::mem::take(&mut self.wants) {
+                    self.refuse(w.index, w.begin, w.length);
+                }
             }
             Out::Msg(Message::Piece { index, begin, data }) => {
                 let len = data.len();
@@ -196,14 +211,28 @@ impl Sender {
                 self.queued.fetch_sub(1, Ordering::Relaxed);
                 if self.wants.len() < MAX_WANTS {
                     self.wants.push_back(Want { storage, index, begin, length });
+                } else {
+                    self.refuse(index, begin, length);
                 }
             }
+            Out::Refuse { index, begin, length } => {
+                self.queued.fetch_sub(1, Ordering::Relaxed);
+                self.refuse(index, begin, length);
+            }
             Out::Cancel { index, begin, length } => {
+                let waiting = |s: &Sender, r: &Option<Reading>| {
+                    s.wants.len() + s.ready.len() + r.as_ref().map_or(0, |r| r.wants.len())
+                };
+                let before = waiting(self, reading);
                 self.wants.retain(|w| (w.index, w.begin, w.length) != (index, begin, length));
                 self.ready.retain(|b| (b.index, b.begin, b.len) != (index, begin, length as usize));
                 self.ready_bytes = self.ready.iter().map(|b| b.len).sum();
                 if let Some(r) = reading.as_mut().filter(|r| r.index == index) {
                     r.wants.retain(|&w| w != (begin, length));
+                }
+                // Every request gets an answer, a cancelled one too.
+                if waiting(self, reading) < before {
+                    self.refuse(index, begin, length);
                 }
             }
         }
@@ -247,8 +276,13 @@ impl Sender {
     }
 
     fn landed(&mut self, index: u32, start: u32, wants: Vec<(u32, u32)>, res: Result<io::Result<Vec<u8>>, JoinError>) {
-        // A failed read answers nothing; they will ask someone else.
-        let Ok(Ok(data)) = res else { return };
+        let Ok(Ok(data)) = res else {
+            // Can't be read: they will ask someone else.
+            for (begin, length) in wants {
+                self.refuse(index, begin, length);
+            }
+            return;
+        };
         let data = Arc::new(data);
         for (begin, length) in wants {
             let (off, len) = ((begin - start) as usize, length as usize);

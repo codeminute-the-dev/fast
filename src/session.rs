@@ -1660,6 +1660,7 @@ async fn scheduler(session: std::sync::Weak<Session>) {
     let mut last_inside: Option<bool> = None;
     let mut auto = AutoTune::default();
     let mut ticks = 0u64;
+    let mut trimmed_at = 0u64;
     loop {
         tick.tick().await;
         ticks += 1;
@@ -1667,6 +1668,15 @@ async fn scheduler(session: std::sync::Weak<Session>) {
         let live = s.live();
         s.count_traffic(&mut last_traffic);
         if ticks % 60 == 0 {
+            // Hand the memory of finished transfers back to the system.
+            let moved = {
+                let st = s.stats.lock().unwrap();
+                st.session_down + st.session_up
+            };
+            if moved - trimmed_at > 64 << 20 {
+                trimmed_at = moved;
+                tokio::task::spawn_blocking(crate::platform::trim_memory);
+            }
             if let Some(dir) = &s.config.state_dir {
                 s.stats.lock().unwrap().save(dir);
             }

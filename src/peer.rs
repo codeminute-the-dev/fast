@@ -93,6 +93,13 @@ impl Limits {
             p.down.acquire(n).await;
         }
     }
+    /// The download limit in force, like `up_limit`.
+    pub fn down_limit(&self) -> u64 {
+        let own = self.down.rate();
+        let parent = self.parent.as_ref().map(|p| p.down_limit()).unwrap_or(0);
+        if own == 0 || parent == 0 { own.max(parent) } else { own.min(parent) }
+    }
+
     /// The upload limit in force for this torrent: its own or the session's,
     /// whichever is lower (0 = none).
     pub fn up_limit(&self) -> u64 {
@@ -115,8 +122,13 @@ impl Limits {
 
 type Inbox = mpsc::UnboundedSender<(PeerKey, PeerEvent)>;
 
+/// Long enough for the first try and two repeats (after 1 and 3 seconds).
+/// Dead addresses hold a dial this long, and a peer missed here is tried
+/// again later.
+const TCP_TIMEOUT: Duration = Duration::from_secs(6);
+
 async fn tcp(addr: SocketAddr) -> Result<TcpStream, String> {
-    let stream = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(addr))
+    let stream = tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(addr))
         .await
         .map_err(|_| "connect timed out".to_string())?
         .map_err(|e| e.to_string())?;
@@ -182,10 +194,12 @@ pub async fn connect(
     limits: Arc<Limits>,
     enc: Encryption,
     utp: Option<Utp>,
+    punch: bool,
 ) {
     let result = async {
         let hs = ours.encode();
-        let mut tcp_failed = false;
+        // Punching a hole only works over uTP, and right away.
+        let mut tcp_failed = punch;
         let mut conn = match enc {
             Encryption::Off => None,
             Encryption::Prefer | Encryption::Require => {
@@ -242,6 +256,7 @@ pub async fn accept(key: PeerKey, mut conn: PeerConn, theirs: Handshake, ours: H
 async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limits: Arc<Limits>) {
     let encrypted = conn.encrypted;
     let utp = conn.is_utp();
+    let theirs_fast = theirs.supports_fast();
     let (rd, wr) = conn.into_split();
     let (tx, rx) = mpsc::unbounded_channel::<Out>();
     let sent = Arc::new(AtomicU64::new(0));
@@ -254,6 +269,7 @@ async fn run(key: PeerKey, conn: PeerConn, theirs: Handshake, inbox: Inbox, limi
     // What the other side speaks of the fasT protocol, once its extension
     // handshake arrives.
     let caps = Arc::new(Caps::default());
+    caps.rejects.store(theirs_fast, Ordering::Relaxed);
     let mut writer = tokio::spawn(upload::run(rx, wr, caps.clone(), limits.clone(), sent, queued));
 
     let mut r = BufReader::with_capacity(64 * 1024, rd);

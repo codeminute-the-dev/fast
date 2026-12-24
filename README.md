@@ -225,6 +225,10 @@ carries a plain `fasT/<version>` user agent and nothing about you.
 - trackers over HTTP, HTTPS and UDP; DHT (trackerless); peer exchange (PEX)
 - metadata exchange, so magnet links work without a .torrent
 - web seeds (HTTP mirrors, BEP 19), e.g. Arch Linux torrents download from mirrors alone
+- the Fast Extension (BEP 6): a request a peer won't answer is asked elsewhere at once
+- uTP hole punching (BEP 55): two peers that both sit behind closed routers can connect
+  with the help of a third one connected to both. fasT also passes such calls on for others.
+  In very small swarms both sides keep calling each other, which often works without a third
 - rarest-first piece picking, endgame mode, tit-for-tat choking with optimistic unchoke
 - choosing which files to download, speed limits, private torrents (no DHT or PEX)
 - automatic port forwarding through NAT-PMP or UPnP
@@ -251,7 +255,7 @@ one disk check at a time, capped parallel tracker announces, idle torrents closi
 files, and the open-file limit raised at startup. Seeding 150 torrents idles at about
 0.2% of one CPU core and 50 MB of memory.
 
-Not supported (yet): BitTorrent v2-only torrents, IPv6 DHT, uTP hole punching (BEP 55).
+Not supported (yet): BitTorrent v2-only torrents, IPv6 DHT.
 
 ## Security
 
@@ -293,6 +297,7 @@ Everything a peer, tracker or torrent sends is treated as hostile:
 | `peer.rs` | one task per connection, rate limiting |
 | `mse.rs` | protocol encryption: RC4, 768-bit Diffie-Hellman, both handshake sides |
 | `utp.rs` | uTP: reliable streams over UDP, selective acks, LEDBAT congestion control |
+| `punch.rs` | uTP hole punching messages |
 | `fastproto.rs` | the fasT protocol: block frames, per-connection zstd streams, XXH3 hashes |
 | `chat.rs` | chat between fasT users: lines, requests, limits |
 | `torrent.rs` | one task per torrent: picking, choking, metadata, PEX, web seeds, trackers |

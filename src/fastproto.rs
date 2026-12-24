@@ -84,6 +84,9 @@ pub struct Caps {
     zstd: AtomicBool,
     /// The stream history they keep (window log); 0 = no streams (version 1).
     zs: AtomicU8,
+    /// Both sides speak the Fast Extension: a request we won't answer gets
+    /// told so instead of being dropped in silence.
+    pub rejects: AtomicBool,
 }
 
 impl Caps {
@@ -228,7 +231,8 @@ impl Packer {
         out.extend_from_slice(&(data.len() as u32).to_be_bytes());
         out.extend_from_slice(&h.to_be_bytes());
         out.extend_from_slice(payload);
-        data.len() - payload.len()
+        // A block that didn't compress can come out a little larger.
+        data.len().saturating_sub(payload.len())
     }
 }
 

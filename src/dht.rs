@@ -16,6 +16,9 @@ use tokio::sync::{mpsc, oneshot};
 const K: usize = 8;
 const ALPHA: usize = 6;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
+/// A lookup asks the next node when one hasn't answered for this long; the
+/// answer still counts if it comes.
+const SLOW_QUERY: Duration = Duration::from_millis(1000);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(40);
 const ROUTERS: &[&str] = &[
     "router.bittorrent.com:6881",
@@ -191,6 +194,8 @@ impl Table {
 enum NState {
     New,
     Asked,
+    /// Asked, and taking so long that it no longer holds a slot.
+    Slow,
     Answered,
     Failed,
 }
@@ -266,27 +271,53 @@ impl Node {
         mut incoming: mpsc::Receiver<(Vec<u8>, SocketAddr)>,
         saved: Vec<SocketAddr>,
     ) {
+        // Look the routers up in the background, all at once. Lookups wait
+        // until we know somebody to ask: a router, or a node from last time.
+        let (routers_tx, mut routers) = mpsc::unbounded_channel::<Vec<SocketAddr>>();
         for r in ROUTERS {
-            if let Ok(addrs) = tokio::net::lookup_host(r).await {
-                self.routers.extend(addrs.filter(|a| a.is_ipv4()).take(2));
-            }
+            let tx = routers_tx.clone();
+            tokio::spawn(async move {
+                if let Ok(Ok(addrs)) = tokio::time::timeout(Duration::from_secs(10), tokio::net::lookup_host(r)).await {
+                    let _ = tx.send(addrs.filter(|a| a.is_ipv4()).take(2).collect());
+                }
+            });
         }
+        drop(routers_tx);
+        let mut resolving = true;
+        let mut waiting: Vec<Cmd> = vec![];
+        let mut started = false;
         for a in saved.into_iter().take(200) {
             self.ping(a);
         }
         let own = self.id;
-        self.start_lookup(own, false, None, None);
 
+        let mut slow = tokio::time::interval(Duration::from_millis(250));
+        slow.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut ticks = 0u64;
         loop {
+            if !started && (self.table.len() >= K || !self.routers.is_empty() || !resolving) {
+                started = true;
+                self.start_lookup(own, false, None, None);
+                for c in waiting.drain(..) {
+                    if let Cmd::GetPeers { info_hash, port, out } = c {
+                        self.start_lookup(info_hash, true, port, Some(out));
+                    }
+                }
+            }
             tokio::select! {
+                r = routers.recv(), if resolving => match r {
+                    Some(r) => self.add_routers(r),
+                    None => resolving = false,
+                },
+                _ = slow.tick() => self.pass_slow(),
                 p = incoming.recv() => match p {
                     Some((data, from)) => self.on_packet(&data, from),
                     None => return,
                 },
                 cmd = rx.recv() => match cmd {
                     None => return,
+                    Some(c @ Cmd::GetPeers { .. }) if !started => waiting.push(c),
                     Some(Cmd::GetPeers { info_hash, port, out }) => self.start_lookup(info_hash, true, port, Some(out)),
                     Some(Cmd::AddNode(a)) => if a.is_ipv4() { self.ping(a) },
                     Some(Cmd::Export(tx)) => {
@@ -313,6 +344,24 @@ impl Node {
                     self.count.store(self.table.len(), Ordering::Relaxed);
                 }
             }
+        }
+    }
+
+    /// Some of the routers are often dead, so lookups that started with the
+    /// first one to resolve get the others as they come in.
+    fn add_routers(&mut self, addrs: Vec<SocketAddr>) {
+        let mut touched = vec![];
+        for (id, l) in self.lookups.iter_mut().filter(|(_, l)| l.nodes.len() < K) {
+            for &a in &addrs {
+                if l.seen.insert(a) {
+                    l.nodes.insert(([0xff; 20], a), LNode { addr: a, state: NState::New, token: None });
+                }
+            }
+            touched.push(*id);
+        }
+        self.routers.extend(addrs);
+        for id in touched {
+            self.advance(id);
         }
     }
 
@@ -389,7 +438,7 @@ impl Node {
                         to_ask.push((*key, n.addr));
                     }
                 }
-                NState::Asked => closest_done = false,
+                NState::Asked | NState::Slow => closest_done = false,
                 _ => {}
             }
         }
@@ -434,6 +483,26 @@ impl Node {
         // Dropping `out` tells the torrent the lookup is over.
     }
 
+    /// Lookups stop holding a slot for nodes that are slow to answer.
+    fn pass_slow(&mut self) {
+        let mut touched = HashSet::new();
+        for (_, at, kind) in self.pending.values() {
+            let Pending::Lookup(id, key) = kind else { continue };
+            if at.elapsed() < SLOW_QUERY {
+                continue;
+            }
+            let Some(l) = self.lookups.get_mut(id) else { continue };
+            if let Some(n) = l.nodes.get_mut(key).filter(|n| n.state == NState::Asked) {
+                n.state = NState::Slow;
+                l.inflight = l.inflight.saturating_sub(1);
+                touched.insert(*id);
+            }
+        }
+        for id in touched {
+            self.advance(id);
+        }
+    }
+
     fn expire(&mut self) {
         let now = Instant::now();
         let expired: Vec<u16> =
@@ -443,8 +512,10 @@ impl Node {
             self.table.fail(&addr);
             if let Pending::Lookup(id, key) = kind {
                 if let Some(l) = self.lookups.get_mut(&id) {
-                    l.inflight = l.inflight.saturating_sub(1);
                     if let Some(n) = l.nodes.get_mut(&key) {
+                        if n.state == NState::Asked {
+                            l.inflight = l.inflight.saturating_sub(1);
+                        }
                         n.state = NState::Failed;
                     }
                 }
@@ -482,7 +553,9 @@ impl Node {
         }
         let Pending::Lookup(lid, key) = kind else { return };
         let Some(l) = self.lookups.get_mut(&lid) else { return };
-        l.inflight = l.inflight.saturating_sub(1);
+        if l.nodes.get(&key).is_some_and(|n| n.state == NState::Asked) {
+            l.inflight = l.inflight.saturating_sub(1);
+        }
         let Some(r) = r else {
             if let Some(n) = l.nodes.get_mut(&key) {
                 n.state = NState::Failed;

@@ -292,3 +292,13 @@ mod win {
         pub fn GetBestRoute(dest: u32, src: u32, row: *mut MibIpForwardRow) -> u32;
     }
 }
+
+/// Give memory we have freed back to the system. glibc keeps what each thread
+/// freed for that thread to use again, and with block buffers passing through
+/// dozens of threads that grew to gigabytes over a few days.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn trim_memory() {
+    unsafe { libc::malloc_trim(0) };
+}
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn trim_memory() {}

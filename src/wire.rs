@@ -23,6 +23,7 @@ impl Handshake {
         let mut reserved = [0u8; 8];
         reserved[5] |= 0x10; // extension protocol
         reserved[7] |= 0x01; // DHT
+        reserved[7] |= 0x04; // Fast Extension (BEP 6)
         Handshake { reserved, info_hash, peer_id }
     }
 
@@ -51,6 +52,10 @@ impl Handshake {
         self.reserved[5] & 0x10 != 0
     }
 
+    pub fn supports_fast(&self) -> bool {
+        self.reserved[7] & 0x04 != 0
+    }
+
     pub fn supports_dht(&self) -> bool {
         self.reserved[7] & 0x01 != 0
     }
@@ -69,6 +74,13 @@ pub enum Message {
     Piece { index: u32, begin: u32, data: Vec<u8> },
     Cancel { index: u32, begin: u32, length: u32 },
     Port(u16),
+    // The Fast Extension (BEP 6).
+    HaveAll,
+    HaveNone,
+    /// They won't answer this request.
+    Reject { index: u32, begin: u32, length: u32 },
+    /// We may ask for this piece even while choked.
+    AllowedFast(u32),
     Extended { id: u8, payload: Vec<u8> },
     Unknown(u8),
 }
@@ -99,6 +111,12 @@ impl Message {
                 frame(out, 8, &[&index.to_be_bytes(), &begin.to_be_bytes(), &length.to_be_bytes()])
             }
             Message::Port(p) => frame(out, 9, &[&p.to_be_bytes()]),
+            Message::HaveAll => frame(out, 14, &[]),
+            Message::HaveNone => frame(out, 15, &[]),
+            Message::Reject { index, begin, length } => {
+                frame(out, 16, &[&index.to_be_bytes(), &begin.to_be_bytes(), &length.to_be_bytes()])
+            }
+            Message::AllowedFast(i) => frame(out, 17, &[&i.to_be_bytes()]),
             Message::Extended { id, payload } => frame(out, 20, &[&[*id], payload]),
             Message::Unknown(_) => {}
         }
@@ -126,6 +144,10 @@ impl Message {
                 Message::Piece { index, begin, data }
             }
             9 => Message::Port(p.get(0..2).map(|s| u16::from_be_bytes([s[0], s[1]])).ok_or_else(bad)?),
+            14 => Message::HaveAll,
+            15 => Message::HaveNone,
+            16 => Message::Reject { index: u32_at(&p, 0)?, begin: u32_at(&p, 4)?, length: u32_at(&p, 8)? },
+            17 => Message::AllowedFast(u32_at(&p, 0)?),
             20 => {
                 if p.is_empty() {
                     return Err(bad());
@@ -219,6 +241,10 @@ mod tests {
             Message::Request { index: 1, begin: 16384, length: 16384 },
             Message::Piece { index: 3, begin: 0, data: vec![1, 2, 3] },
             Message::Port(6881),
+            Message::HaveAll,
+            Message::HaveNone,
+            Message::Reject { index: 1, begin: 16384, length: 16384 },
+            Message::AllowedFast(9),
             Message::Extended { id: 0, payload: b"de".to_vec() },
         ];
         let mut buf = Vec::new();
